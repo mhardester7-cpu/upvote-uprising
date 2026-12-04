@@ -42,6 +42,7 @@ export const MAX_VITALITY = 4;
 export const ITEMS = [
   {
     id: 'ammo',
+    cat: 'supply',
     name: 'AMMO CRATE',
     blurb: 'Refill every reserve you carry',
     cost: (g) => 180 + g.wave * 25,
@@ -53,6 +54,7 @@ export const ITEMS = [
   },
   {
     id: 'medkit',
+    cat: 'supply',
     name: 'MEDKIT',
     blurb: 'Back to full health',
     cost: (g) => 200 + g.wave * 30,
@@ -65,6 +67,7 @@ export const ITEMS = [
   },
   {
     id: 'potion',
+    cat: 'perk',
     name: 'MYSTERY BREW',
     blurb: 'One random perk, drunk immediately',
     cost: () => 450,
@@ -78,6 +81,7 @@ export const ITEMS = [
   },
   {
     id: 'vitality',
+    cat: 'upgrade',
     name: 'VITALITY',
     blurb: '+25 maximum health',
     cost: (g) => 600 + g.vitality * 350,
@@ -92,6 +96,7 @@ export const ITEMS = [
   },
   {
     id: 'damage',
+    cat: 'gun',
     name: 'HEAVY ROUNDS',
     blurb: '+15% damage, this weapon only',
     cost: (g) => 500 + g.weapons.current.upgrades.damage * 400,
@@ -106,6 +111,7 @@ export const ITEMS = [
   },
   {
     id: 'rate',
+    cat: 'gun',
     name: 'TUNED ACTION',
     blurb: '+12% fire rate, this weapon only',
     cost: (g) => 450 + g.weapons.current.upgrades.rate * 350,
@@ -120,6 +126,7 @@ export const ITEMS = [
   },
   {
     id: 'mag',
+    cat: 'gun',
     name: 'EXTENDED MAG',
     blurb: '+25% magazine, this weapon only',
     cost: (g) => 400 + g.weapons.current.upgrades.mag * 300,
@@ -135,6 +142,7 @@ export const ITEMS = [
   },
   {
     id: 'bazooka',
+    cat: 'weapon',
     name: 'BAZOOKA',
     blurb: 'Rockets, with splash',
     cost: () => 1200,
@@ -146,6 +154,7 @@ export const ITEMS = [
   },
   {
     id: 'airstrike',
+    cat: 'weapon',
     name: 'AIRSTRIKE BEACON',
     blurb: 'Call down a bombing run',
     cost: () => 2200,
@@ -158,6 +167,27 @@ export const ITEMS = [
 ];
 
 export const ITEM_BY_ID = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
+
+/** The small heading on each armoury card. */
+export const CATEGORY_LABEL = {
+  supply: 'SUPPLY',
+  perk: 'PERK',
+  upgrade: 'UPGRADE',
+  gun: 'WEAPON UPGRADE',
+  weapon: 'NEW WEAPON',
+};
+
+/**
+ * Why an item the catalogue is hiding is hidden, so the card can say what you
+ * already have instead of vanishing: a maxed upgrade, a weapon you carry, a
+ * medkit at full health. Null for anything that is simply not on offer.
+ */
+export function doneLabel(item, g) {
+  if (item.level) return 'MAXED';
+  if (item.cat === 'weapon') return 'OWNED';
+  if (item.id === 'medkit') return 'FULL HEALTH';
+  return null;
+}
 
 export class Shop {
   /**
@@ -176,6 +206,11 @@ export class Shop {
     this._touchPanelReady = false;
 
     this.closeButton.addEventListener('click', () => this.close());
+    // A second, smaller exit in the header, where a mouse player looks first.
+    document.getElementById('shop-x')?.addEventListener('click', () => this.close());
+    this.ownedEl = document.getElementById('shop-owned') ?? null;
+    // Arrow keys walk the cards, so the armoury works without a mouse.
+    this.list?.addEventListener?.('keydown', (event) => this._onListKey(event));
     // Escape normally releases pointer lock to pause. The armoury has already
     // released the pointer, so without an explicit path Escape does nothing and
     // a player who misses the B hint can reasonably conclude the menu is stuck.
@@ -185,7 +220,29 @@ export class Shop {
       this.close();
     }, true);
     this._rows = [];
+    this._shown = { coins: null, weapon: null, timer: null };
     this._refreshCloseLabel();
+  }
+
+  /** Arrow-key focus movement across the card grid. */
+  _onListKey(event) {
+    const keys = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 };
+    if (!(event.key in keys)) return;
+    const cards = this._rows.map((r) => r.row).filter((r) => !r.disabled);
+    const at = cards.indexOf(document.activeElement);
+    if (at < 0 || !cards.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Up/down jump a row: the grid's real column count, read from layout once
+    // per keypress (a key event, not a frame).
+    let step = keys[event.key];
+    if (Math.abs(step) === 2) {
+      const top = cards[0].offsetTop;
+      const perRow = Math.max(1, cards.filter((c) => c.offsetTop === top).length);
+      step = Math.sign(step) * perRow;
+    }
+    const next = cards[Math.max(0, Math.min(cards.length - 1, at + step))];
+    next?.focus();
   }
 
   get isOpen() { return this.open_; }
@@ -251,6 +308,7 @@ export class Shop {
     if (this.panel) this.panel.scrollTop = 0;
     this.game.input.exitLock();
     this._refreshCloseLabel();
+    this._shown = { coins: null, weapon: null, timer: null };
     this._build();
   }
 
@@ -278,23 +336,33 @@ export class Shop {
 
   toggle() { this.open_ ? this.close() : this.open(); }
 
-  /** Rebuild the rows. Cheap enough to do on every purchase. */
+  /** Rebuild the cards. Cheap enough to do on every purchase. */
   _build() {
     const g = this.game;
     this.list.textContent = '';
     this._rows = [];
+    this._buildOwned();
 
     for (const item of ITEMS) {
-      if (!item.available(g)) continue;
+      const available = item.available(g);
+      const done = available ? null : doneLabel(item, g);
+      if (!available && !done) continue;
 
-      const cost = item.cost(g);
+      const cost = available ? item.cost(g) : 0;
       const row = document.createElement('button');
+      row.type = 'button';
       row.className = 'shop-item';
+      row.dataset.cat = item.cat ?? 'supply';
+      if (!available) row.disabled = true;
 
-      const left = document.createElement('div');
+      const cat = document.createElement('div');
+      cat.className = 'si-cat';
+      cat.textContent = CATEGORY_LABEL[item.cat] ?? 'SUPPLY';
+
       const name = document.createElement('div');
       name.className = 'si-name';
       name.textContent = item.level ? `${item.name}  ${item.level(g)}` : item.name;
+
       const blurb = document.createElement('div');
       blurb.className = 'si-blurb';
       // Weapon-scoped upgrades say which weapon, because the answer changes
@@ -302,16 +370,48 @@ export class Shop {
       blurb.textContent = item.weaponScoped
         ? `${item.blurb} (${g.weapons.current.def.name})`
         : item.blurb;
-      left.append(name, blurb);
 
-      const price = document.createElement('div');
-      price.className = 'si-cost';
-      price.textContent = cost;
+      row.append(cat, name);
+      // Upgrade levels as pips: how far up the ladder you already are.
+      const level = item.level ? /^(\d+)\/(\d+)$/.exec(item.level(g)) : null;
+      if (level) {
+        const pips = document.createElement('div');
+        pips.className = 'si-pips';
+        for (let i = 0; i < Number(level[2]); i++) {
+          const pip = document.createElement('i');
+          if (i < Number(level[1])) pip.className = 'on';
+          pips.appendChild(pip);
+        }
+        row.appendChild(pips);
+      }
+      row.appendChild(blurb);
 
-      row.append(left, price);
-      row.addEventListener('click', () => this.game.buy(item.id, cost));
+      const foot = document.createElement('div');
+      foot.className = 'si-foot';
+      let need = null;
+      if (available) {
+        const price = document.createElement('div');
+        price.className = 'si-cost';
+        const coin = document.createElement('i');
+        coin.className = 'coin-ico';
+        price.append(coin, String(cost));
+        need = document.createElement('div');
+        need.className = 'si-need';
+        const buy = document.createElement('div');
+        buy.className = 'si-buy';
+        buy.textContent = 'BUY';
+        foot.append(price, need, buy);
+        row.setAttribute('aria-label', `${name.textContent}, ${cost} coins`);
+        row.addEventListener('click', () => this.game.buy(item.id, cost));
+      } else {
+        const tag = document.createElement('div');
+        tag.className = 'si-done';
+        tag.textContent = done;
+        foot.appendChild(tag);
+      }
+      row.appendChild(foot);
       this.list.appendChild(row);
-      this._rows.push({ row, cost });
+      this._rows.push({ row, cost, need, available, short: null });
     }
 
     // Cosmetics are deliberately absent.
@@ -327,11 +427,47 @@ export class Shop {
     this._refreshAffordable();
   }
 
+  /** The strip above the cards: what this weapon and this body already have. */
+  _buildOwned() {
+    const el = this.ownedEl;
+    if (!el) return;
+    el.textContent = '';
+    const g = this.game;
+    const w = g.weapons?.current;
+    const chips = [];
+    if (w?.upgrades) {
+      chips.push([`${w.def.name} DMG `, `${w.upgrades.damage}/${MAX_DAMAGE}`]);
+      chips.push(['ROF ', `${w.upgrades.rate}/${MAX_RATE}`]);
+      chips.push(['MAG ', `${w.upgrades.mag}/${MAX_MAG}`]);
+    }
+    if (Number.isFinite(g.vitality)) chips.push(['VITALITY ', `${g.vitality}/${MAX_VITALITY}`]);
+    if (g.player) chips.push(['HP ', `${Math.ceil(g.player.health)}/${g.player.maxHealth}`]);
+    if (!chips.length) return;
+    const label = document.createElement('span');
+    label.className = 'own-lbl';
+    label.textContent = 'YOU HAVE';
+    el.appendChild(label);
+    for (const [text, value] of chips) {
+      const chip = document.createElement('span');
+      chip.className = 'own';
+      const b = document.createElement('b');
+      b.textContent = value;
+      chip.append(text, b);
+      el.appendChild(chip);
+    }
+  }
+
   /** Grey out anything the pot cannot currently cover. */
   _refreshAffordable() {
     const coins = this.game.coins;
-    for (const { row, cost } of this._rows) {
-      row.classList.toggle('unaffordable', cost > coins);
+    for (const entry of this._rows) {
+      if (!entry.available) continue;
+      const short = Math.max(0, entry.cost - coins);
+      if (short === entry.short) continue;
+      entry.short = short;
+      entry.row.classList.toggle('unaffordable', short > 0);
+      entry.row.setAttribute?.('aria-disabled', short > 0 ? 'true' : 'false');
+      if (entry.need) entry.need.textContent = short > 0 ? `NEED ${short}` : '';
     }
   }
 
@@ -349,8 +485,19 @@ export class Shop {
       return;
     }
 
-    this.coinEl.textContent = g.coins;
-    this.weaponEl.textContent = g.weapons.current.def.name;
+    // Written only on change: this runs every frame the armoury is open.
+    if (this._shown.coins !== g.coins) {
+      this._shown.coins = g.coins;
+      this.coinEl.textContent = g.coins;
+    }
+    const weapon = g.weapons.current.def.name;
+    if (this._shown.weapon !== weapon) {
+      // Weapon-scoped cards name the drawn gun, so a swap mid-shop rebuilds.
+      const swapped = this._shown.weapon !== null;
+      this._shown.weapon = weapon;
+      this.weaponEl.textContent = weapon;
+      if (swapped) this._build();
+    }
 
     const left = Math.max(0, g.waveBreak);
     const soloHeld = !!g.session?.sim && !g.session.multiplayer && left > 0;
@@ -358,11 +505,15 @@ export class Shop {
     // frozen number a countdown made a healthy intermission look broken: the
     // player could stare at "NEXT WAVE IN 10s" forever. Say what is actually
     // happening and make the exit controls explicit.
-    this.timerEl.textContent = soloHeld
+    const timer = soloHeld
       ? `ROUND PAUSED — ${this.game.touchMode ? 'BACK TO THE FIGHT' : `${actionLabel('armoury')} OR ESC`} TO CONTINUE`
       : left > 0
         ? `NEXT WAVE IN ${left.toFixed(0)}s`
         : 'WAVE INCOMING';
+    if (this._shown.timer !== timer) {
+      this._shown.timer = timer;
+      this.timerEl.textContent = timer;
+    }
 
     this._refreshAffordable();
   }
