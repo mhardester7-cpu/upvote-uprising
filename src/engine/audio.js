@@ -92,6 +92,10 @@ export class AudioSystem {
   constructor() {
     this.ctx = null;
     this.master = null;
+    /** Player volume settings, 0-1, applied on top of the mix (see setVolumes). */
+    this.volumes = { master: 1, music: 1, sfx: 1 };
+    this.output = null;
+    this.musicBus = null;
     this.noiseBuffer = null;
     this.enabled = true;
     this.shipEngine = null;
@@ -133,9 +137,16 @@ export class AudioSystem {
 
     try {
       this.ctx = new Ctx();
+      // output (player master volume) <- master (effects bus) and musicBus.
+      // Music used to share the effects bus; it has its own now so the two
+      // volume sliders are independent, at the same 0.35 base level.
+      this.output = this.ctx.createGain();
+      this.output.connect(this.ctx.destination);
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.35;
-      this.master.connect(this.ctx.destination);
+      this.master.connect(this.output);
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.connect(this.output);
+      this._applyVolumes(true);
 
       // One second of white noise, reused by every percussive sound.
       const len = this.ctx.sampleRate;
@@ -159,11 +170,36 @@ export class AudioSystem {
       } catch { /* a half-created context may not be closable */ }
       this.ctx = null;
       this.master = null;
+      this.output = null;
+      this.musicBus = null;
       this.noiseBuffer = null;
       this.enabled = false;
       console.warn('Web Audio unavailable; continuing without sound', error);
       return false;
     }
+  }
+
+  /** Set any of { master, music, sfx } (0-1). Safe before init(). */
+  setVolumes(volumes = {}) {
+    for (const key of ['master', 'music', 'sfx']) {
+      const v = Number(volumes[key]);
+      if (Number.isFinite(v)) this.volumes[key] = Math.min(1, Math.max(0, v));
+    }
+    this._applyVolumes();
+  }
+
+  _applyVolumes(immediate = false) {
+    const { master, music, sfx } = this.volumes;
+    const set = (node, value) => {
+      if (!node?.gain) return;
+      if (!immediate && this.ctx?.currentTime !== undefined && node.gain.setTargetAtTime) {
+        node.gain.setTargetAtTime(value, this.ctx.currentTime, 0.03);
+      } else node.gain.value = value;
+    };
+    // Squared so the sliders feel even: loudness is not linear in gain.
+    if (this.output) set(this.output, master * master);
+    if (this.master) set(this.master, 0.35 * sfx * sfx);
+    if (this.musicBus) set(this.musicBus, 0.35 * music * music);
   }
 
   // ------------------------------------------------------------------- music
@@ -174,7 +210,7 @@ export class AudioSystem {
 
     this.musicGain = ctx.createGain();
     this.musicGain.gain.value = 0;
-    this.musicGain.connect(this.master);
+    this.musicGain.connect(this.musicBus ?? this.master);
     this.intensity = 0;
 
     // Decode independently so one unavailable track does not silence the other
@@ -234,7 +270,7 @@ export class AudioSystem {
     filter.Q.value = 0.72;
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
-    source.connect(filter).connect(gain).connect(this.master);
+    source.connect(filter).connect(gain).connect(this.musicBus ?? this.master);
     source.start();
     this.aquariumMusic = { source, filter, gain };
     return true;

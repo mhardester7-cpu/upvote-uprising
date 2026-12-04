@@ -28,6 +28,7 @@
 // "no art pack here" rather than a guess.
 
 import * as THREE from '../../vendor/three.module.js';
+import { textureAnisotropy } from './texturequality.js';
 
 const ROOT = new URL('../../assets/', import.meta.url).href;
 
@@ -274,7 +275,7 @@ function texture(name, kind, colorSpace, repeat) {
       t.repeat.set(repeat, repeat);
       // Terrain-scale tiling at a glancing angle is exactly where anisotropy
       // earns its cost; 4 is the sweet spot before it stops being visible.
-      t.anisotropy = 4;
+      t.anisotropy = textureAnisotropy();
       resolve(t);
     }, undefined, () => resolve(null));
   });

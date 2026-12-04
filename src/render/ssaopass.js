@@ -98,8 +98,10 @@ const AO_FRAG = /* glsl */`
     mat3 tbn = mat3(tangent, bitangent, normal);
 
     float occlusion = 0.0;
-    for (int i = 0; i < ${KERNEL_SIZE}; i++) {
-      vec3 samplePos = origin + tbn * uKernel[i] * uRadius;
+    // SAMPLES is set per quality preset; a reduced count strides through the
+    // full kernel so it still spans the whole radius rather than its core.
+    for (int i = 0; i < SAMPLES; i++) {
+      vec3 samplePos = origin + tbn * uKernel[i * (${KERNEL_SIZE} / SAMPLES)] * uRadius;
 
       // Where does that point land on screen?
       vec4 offset = uProjection * vec4(samplePos, 1.0);
@@ -123,7 +125,7 @@ const AO_FRAG = /* glsl */`
       }
     }
 
-    gl_FragColor = vec4(vec3(1.0 - occlusion / float(${KERNEL_SIZE})), 1.0);
+    gl_FragColor = vec4(vec3(1.0 - occlusion / float(SAMPLES)), 1.0);
   }
 `;
 
@@ -225,9 +227,14 @@ export class SSAOPass extends Pass {
      */
     this.exclude = [];
 
-    // Depth + view normals, rendered once per frame at half resolution.
-    const w = Math.max(1, Math.floor(width / 2));
-    const h = Math.max(1, Math.floor(height / 2));
+    /** Occlusion buffer size relative to the frame (quality preset). */
+    this.resolutionScale = 0.5;
+    this._fullWidth = width;
+    this._fullHeight = height;
+
+    // Depth + view normals, rendered once per frame at reduced resolution.
+    const w = Math.max(1, Math.floor(width * this.resolutionScale));
+    const h = Math.max(1, Math.floor(height * this.resolutionScale));
 
     const depthTexture = new THREE.DepthTexture(w, h);
     depthTexture.type = THREE.UnsignedIntType;
@@ -250,6 +257,7 @@ export class SSAOPass extends Pass {
     this.normalMaterial = new THREE.MeshNormalMaterial();
 
     this.aoMaterial = new THREE.ShaderMaterial({
+      defines: { SAMPLES: KERNEL_SIZE },
       vertexShader: VERT,
       fragmentShader: AO_FRAG,
       uniforms: {
@@ -288,9 +296,27 @@ export class SSAOPass extends Pass {
     this.quad = new FullScreenQuad(null);
   }
 
+  /**
+   * Apply a quality preset's SSAO block. Resizes the existing targets rather
+   * than replacing them, and only recompiles when the sample count changes.
+   */
+  configure({ scale = 0.5, samples = KERNEL_SIZE } = {}) {
+    const n = [4, 8, 16].includes(samples) ? samples : KERNEL_SIZE;
+    if (this.aoMaterial.defines.SAMPLES !== n) {
+      this.aoMaterial.defines.SAMPLES = n;
+      this.aoMaterial.needsUpdate = true;
+    }
+    if (scale !== this.resolutionScale) {
+      this.resolutionScale = scale;
+      this.setSize(this._fullWidth, this._fullHeight);
+    }
+  }
+
   setSize(width, height) {
-    const w = Math.max(1, Math.floor(width / 2));
-    const h = Math.max(1, Math.floor(height / 2));
+    this._fullWidth = width;
+    this._fullHeight = height;
+    const w = Math.max(1, Math.floor(width * this.resolutionScale));
+    const h = Math.max(1, Math.floor(height * this.resolutionScale));
     this.normalRT.setSize(w, h);
     this.aoRT.setSize(w, h);
     this.blurRT.setSize(w, h);

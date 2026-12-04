@@ -1,3 +1,4 @@
+import { readPageSource } from './page-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -72,7 +73,7 @@ test('a publishable key can read the total but cannot record a play', async () =
 });
 
 test('the menu places durable plays beside concurrent users and records after reset', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const html = await readPageSource();
   const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
   const presence = await readFile(new URL('../src/net/presence.js', import.meta.url), 'utf8');
   const privacy = await readFile(new URL('../privacy.html', import.meta.url), 'utf8');

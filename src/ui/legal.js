@@ -31,13 +31,22 @@ export function saveLegalConsent(accepted, storage = browserStorage()) {
   return !!accepted;
 }
 
+/**
+ * The consent checkbox on the main menu.
+ *
+ * Play, host and join stay enabled so the menu never looks broken before the
+ * player has done anything; instead each of them asks `require()` first. An
+ * unticked box then explains itself in place and takes focus, rather than the
+ * old permanent red warning and greyed-out buttons.
+ */
 export class LegalGate {
-  constructor(checkbox, note, buttons, storage = browserStorage()) {
+  constructor(checkbox, note, card = null, storage = browserStorage()) {
     this.checkbox = checkbox;
     this.note = note;
-    this.buttons = buttons.filter(Boolean);
+    this.card = card;
     this.storage = storage;
     this.sessionAccepted = hasLegalConsent(storage);
+    this.attention = false;
 
     if (checkbox) {
       checkbox.checked = this.sessionAccepted;
@@ -51,13 +60,33 @@ export class LegalGate {
 
   get accepted() { return this.sessionAccepted; }
 
+  /**
+   * True when the player may go ahead. Otherwise point at the checkbox and
+   * say why, and return false so the caller does nothing.
+   */
+  require() {
+    if (this.accepted) return true;
+    this.attention = true;
+    // Restart the nudge animation even when it is already showing.
+    this.card?.classList.remove('attention');
+    void this.card?.offsetWidth;
+    this.refresh();
+    this.card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    this.checkbox?.focus({ preventScroll: true });
+    return false;
+  }
+
   refresh() {
-    for (const button of this.buttons) button.disabled = !this.accepted;
+    const accepted = this.accepted;
+    this.card?.classList.toggle('attention', this.attention && !accepted);
+    this.card?.classList.toggle('accepted', accepted);
     if (this.note) {
-      this.note.textContent = this.accepted
-        ? 'READY TO PLAY'
-        : 'ACCEPTANCE IS REQUIRED BEFORE PLAYING';
-      this.note.classList.toggle('ok', this.accepted);
+      this.note.textContent = accepted
+        ? (this.attention ? 'Thanks — you are good to go.' : '')
+        : (this.attention
+          ? 'Tick the box above to start playing. It is needed once, before your first game.'
+          : '');
+      this.note.classList.toggle('ok', accepted);
     }
   }
 }

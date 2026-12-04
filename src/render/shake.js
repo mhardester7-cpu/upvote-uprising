@@ -42,6 +42,8 @@ export class Shake {
     this.roll = 0;
     this.offsetX = 0;
     this.offsetY = 0;
+    /** Player scale on the whole effect; reduced motion turns it down. */
+    this.intensity = 1;
   }
 
   /**
@@ -56,7 +58,7 @@ export class Shake {
     this.time += dt;
     this.trauma = Math.max(0, this.trauma - DECAY_PER_SECOND * dt);
 
-    const k = this.trauma * this.trauma;
+    const k = this.trauma * this.trauma * this.intensity;
     if (k <= 0) {
       this.pitch = this.yaw = this.roll = 0;
       this.offsetX = this.offsetY = 0;

@@ -446,6 +446,13 @@ export const AERIAL_FOG_FRAGMENT = /* glsl */`
     #else
       float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
     #endif
+    // Height haze: a thin layer hugging the ground that thins with altitude,
+    // so valleys and the far edge of the district sit in air while hilltops
+    // and the tower stay crisp. Disabled in space, where fogNear is pushed out
+    // to thousands of metres.
+    float heightHaze = (1.0 - exp(-vFogDepth * 0.004))
+      * exp(-max(vWPos.y - 6.0, 0.0) * 0.05);
+    fogFactor = max(fogFactor, heightHaze * 0.38 * step(fogNear, 2000.0));
     gl_FragColor.rgb = mix(gl_FragColor.rgb,
                            skyRadiance(normalize(vWPos - cameraPosition)),
                            fogFactor);
