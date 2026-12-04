@@ -145,6 +145,48 @@ function finishTexture(kind) {
   return texture;
 }
 
+/**
+ * Muzzle-flash sprite: a white-hot core, a soft orange bloom and six uneven
+ * petals, as data (no DOM needed). The old flash was an untextured square,
+ * which read as a yellow card held in front of the barrel.
+ */
+let FLASH_TEX = null;
+function muzzleFlashTexture() {
+  if (FLASH_TEX) return FLASH_TEX;
+  const S = 64;
+  const data = new Uint8Array(S * S * 4);
+  const petals = [1, 0.62, 0.9, 0.55, 0.95, 0.68];
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = (x + 0.5) / S - 0.5, dy = (y + 0.5) / S - 0.5;
+      const r = Math.hypot(dx, dy) * 2;
+      const a = Math.atan2(dy, dx);
+      const k = ((a / (Math.PI * 2)) + 0.5) * petals.length;
+      const i0 = Math.floor(k) % petals.length;
+      const len = petals[i0] + (petals[(i0 + 1) % petals.length] - petals[i0]) * (k - Math.floor(k));
+      const petal = Math.max(0, 1 - r / len) * Math.pow(Math.abs(Math.cos(a * 3)), 3);
+      const core = Math.max(0, 1 - r / 0.28);
+      const glow = Math.max(0, 1 - r) ** 2;
+      const v = Math.min(1, core * 1.2 + petal * 0.9 + glow * 0.45);
+      const o = (y * S + x) * 4;
+      data[o] = 255;
+      data[o + 1] = Math.round(255 * Math.min(1, 0.62 + core * 0.4));
+      data[o + 2] = Math.round(255 * Math.min(1, 0.3 + core * 0.7));
+      data[o + 3] = Math.round(255 * v);
+    }
+  }
+  FLASH_TEX = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  FLASH_TEX.colorSpace = THREE.SRGBColorSpace;
+  FLASH_TEX.magFilter = THREE.LinearFilter;
+  FLASH_TEX.minFilter = THREE.LinearMipmapLinearFilter;
+  FLASH_TEX.generateMipmaps = true;
+  FLASH_TEX.needsUpdate = true;
+  return FLASH_TEX;
+}
+
+/** Flash colours run above 1.0 so the post chain's bloom catches them. */
+const FLASH_HDR = 2.6;
+
 function finishMat(color, kind, roughness, metalness) {
   const key = `${color}|${kind}|${roughness}|${metalness}`;
   if (!FINISH_MAT_CACHE.has(key)) {
@@ -1739,13 +1781,21 @@ export class ViewModel {
     // Muzzle flash: a cross of two emissive planes plus a light.
     this.flash = new THREE.Group();
     const fmat = new THREE.MeshBasicMaterial({
-      color: 0xffd98a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false,
+      color: new THREE.Color(0xffd98a).multiplyScalar(FLASH_HDR),
+      map: muzzleFlashTexture(),
+      transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
     this.flashMat = fmat;
+    // A star facing the lens plus a second, smaller one turned 30 degrees so
+    // the petals never line up into the same cross twice in a row.
+    this.flashPetals = [];
     for (let i = 0; i < 2; i++) {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), fmat);
-      p.rotation.z = i * Math.PI / 2;
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.26), fmat);
+      p.rotation.z = i * Math.PI / 6;
+      if (i === 1) p.scale.setScalar(0.72);
       this.flash.add(p);
+      this.flashPetals.push(p);
     }
     this.flashLight = new THREE.PointLight(0xffcc77, 0, 2.5);
     this.flash.add(this.flashLight);
@@ -1957,8 +2007,14 @@ export class ViewModel {
   triggerFlash(color = 0xffd98a) {
     this.flashTotal = this.currentId === 'sniper' ? 0.085 : 0.055;
     this.flashTime = this.flashTotal;
-    this.flashMat.color.setHex(color);
+    this.flashMat.color.setHex(color).multiplyScalar(FLASH_HDR);
     this.flashLight.color.setHex(color);
+    // A fresh roll per shot, so sustained fire flickers instead of stamping.
+    if (this.flashPetals) {
+      const roll = Math.random() * Math.PI * 2;
+      this.flashPetals[0].rotation.z = roll;
+      this.flashPetals[1].rotation.z = roll + Math.PI / 6;
+    }
     if (this.currentId === 'shotgun') this.pumpT = 0.36;
     if (this.currentId === 'sniper') this.triggerBoltCycle();
   }

@@ -11,6 +11,7 @@
 // anything that imports this.
 
 import * as THREE from '../../vendor/three.module.js';
+import { textureAnisotropy } from './texturequality.js';
 
 const CACHE = new Map();
 const S = 256;
@@ -268,7 +269,7 @@ export function surface(kind, { seed = 1, tint, repeat = 1, strength } = {}) {
   for (const t of [map, normalMap]) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(repeat, repeat);
-    t.anisotropy = 4;
+    t.anisotropy = textureAnisotropy();
   }
 
   const made = { map, normalMap };

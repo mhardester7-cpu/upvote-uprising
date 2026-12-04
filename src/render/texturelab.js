@@ -16,6 +16,7 @@
 // shader instead of a pow.
 
 import * as THREE from '../../vendor/three.module.js';
+import { textureAnisotropy } from './texturequality.js';
 
 // ------------------------------------------------------------------- noise
 
@@ -160,7 +161,7 @@ function arrayTexture(data, size, depth) {
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 8;
+  t.anisotropy = textureAnisotropy();
   t.needsUpdate = true;
   return t;
 }
@@ -172,7 +173,7 @@ export function plainTexture(data, w, h, { srgbSqrt = true, repeat = true } = {}
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 4;
+  t.anisotropy = textureAnisotropy();
   if (!srgbSqrt) t.colorSpace = THREE.SRGBColorSpace;
   t.needsUpdate = true;
   return t;

@@ -77,6 +77,10 @@ import { RenderPass } from '../vendor/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../vendor/postprocessing/OutputPass.js';
 import { SSAOPass } from './render/ssaopass.js';
+import { ViewModelPass, GradePass } from './render/postfx.js';
+import { GraphicsQuality } from './render/graphics.js';
+import { GRAPHICS_PREFERENCE } from './render/quality.js';
+import { LOOK, indoorFactor } from './render/lookdev.js';
 import { studioEnvironment } from './render/studioenv.js';
 import { applySkyEnvironment } from './render/environment.js';
 import { adoptWeaponModels } from './render/weaponmodels.js';
@@ -239,6 +243,8 @@ class Game {
     this.portals.onBlocked = (message) => this.hud.addFeed(message, '#ff9b72');
     this.effects = null;      // created after the scene exists
     this.viewmodel = new ViewModel();
+    this.viewModelPass.scene = this.viewmodel.scene;
+    this.viewModelPass.camera = this.viewmodel.camera;
     // Even if the manifest request itself fails, never expose the block-built
     // starter pistol. Its slot stays empty until the shipped model replaces it.
     this.viewmodel.requireExternalModel(this.weapons.def.id);
@@ -444,7 +450,7 @@ class Game {
     // together against ACES. Raising the lights without lowering exposure
     // pushes lit surfaces past the shoulder of the curve and the terrain goes
     // pale and chalky; lowering both too far crushes it to mud.
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = LOOK.exposure;
 
     // Soft sun shadows.
     this.renderer.shadowMap.enabled = true;
@@ -515,17 +521,32 @@ class Game {
     this.ssaoPass.exclude.push(this.sky);
     this.composer.addPass(this.ssaoPass);
 
+    // The weapon goes in after occlusion (it must never be darkened by the
+    // world behind it) and before bloom (so the muzzle flash glows).
+    this.viewModelPass = new ViewModelPass(null, null);
+    this.composer.addPass(this.viewModelPass);
+
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(size.x, size.y),
-      0.30,   // strength -- restrained, so the whole frame does not smear
-      0.60,   // radius
-      0.90,   // threshold: only genuinely bright pixels bloom
+      LOOK.bloom.strength,   // restrained, so the whole frame does not smear
+      LOOK.bloom.radius,
+      LOOK.bloom.threshold,  // only genuinely bright pixels bloom
     );
     this.composer.addPass(this.bloomPass);
 
     // OutputPass applies tone mapping and the sRGB conversion at the end of
     // the chain, which is where they belong once post effects are involved.
     this.composer.addPass(new OutputPass());
+    // Grade, vignette and grain on display-referred pixels (postfx.js).
+    this.gradePass = new GradePass();
+    this.composer.addPass(this.gradePass);
+
+    // Quality preset: `uu.graphics`, applied now and live on `uu:settings`.
+    this.graphics = new GraphicsQuality(this, {
+      setting: readPreference(GRAPHICS_PREFERENCE, 'auto'),
+    });
+    this.graphics.apply(this.graphics.level, { initial: true });
+    this.composer.setSize(window.innerWidth, window.innerHeight);
   }
 
   _initScene() {
@@ -546,9 +567,12 @@ class Game {
     // Bright sky bounce over a warm ground bounce -- the two-tone ambient is
     // what keeps shadowed faces colourful instead of grey. It also carries the
     // building interiors, which get their own fixtures on top.
-    this.scene.add(new THREE.HemisphereLight(0xa8d8ff, 0x7d6a44, 0.72));
+    this.hemi = new THREE.HemisphereLight(LOOK.hemiSky, LOOK.hemiGround, LOOK.hemiIntensity);
+    this.scene.add(this.hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff0cf, 1.65);
+    // Stronger, warmer sun against a weaker ambient: the old 1.65 over a 0.72
+    // hemisphere left shadowed and lit faces a few percent apart.
+    const sun = new THREE.DirectionalLight(LOOK.sunColor, LOOK.sunIntensity);
     sun.position.copy(this.sunDir).multiplyScalar(120);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -570,7 +594,7 @@ class Game {
 
     // Cool rim fill from the opposite side, so silhouettes stay readable
     // against bright terrain.
-    const fill = new THREE.DirectionalLight(0x86b6ff, 0.28);
+    const fill = new THREE.DirectionalLight(LOOK.fillColor, LOOK.fillIntensity);
     fill.position.set(-0.6, 0.45, -0.7).multiplyScalar(120);
     this.scene.add(fill);
     this.fill = fill;
@@ -610,7 +634,10 @@ class Game {
     this.scene.add(rig);
     this.interiorRig = rig;
 
-    const panelMat = new THREE.MeshBasicMaterial({ color: 0xd8c59d });
+    // HDR panel colour, so the fixtures themselves cross the bloom threshold.
+    const panelMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffe2b8).multiplyScalar(LOOK.indoor.panelGlow),
+    });
     const aquariumPanelMat = new THREE.MeshBasicMaterial({ color: 0x6e7042 });
     const panelGeo = new THREE.PlaneGeometry(1.5, 0.45);
     this._panelMat = panelMat;
@@ -644,7 +671,7 @@ class Game {
             const aquarium = r.role?.id === REVERSE_AQUARIUM_ROLE;
             this.fixtures.push({
               x, y, z, aquarium,
-              color: aquarium ? 0xc1c574 : 0xffeccc,
+              color: aquarium ? 0xc1c574 : LOOK.indoor.fixtureColor,
               intensity: aquarium ? 0.18 : 1,
             });
 
@@ -684,7 +711,8 @@ class Game {
     // and a pool that is too small browns out the room you are standing in.
     this.lightPool = [];
     for (let i = 0; i < 10; i++) {
-      const light = new THREE.PointLight(0xffeccc, 4.8, 15, 1);
+      const light = new THREE.PointLight(LOOK.indoor.fixtureColor, LOOK.indoor.fixtureIntensity,
+        LOOK.indoor.fixtureDistance, LOOK.indoor.fixtureDecay);
       light.visible = false;
       rig.add(light);
       this.lightPool.push(light);
@@ -718,14 +746,26 @@ class Game {
     this._aquariumMood = (this._aquariumMood ?? 0)
       + (moodTarget - (this._aquariumMood ?? 0))
         * Math.min(1, Math.max(0, frameDt || 0.016) * moodRate);
-    this.renderer.toneMappingExposure = 1.05 - this._aquariumMood * 0.25;
-    this.scene.environmentIntensity = 0.78 - this._aquariumMood * 0.42;
+    // Indoor adaptation (lookdev.js): under a roof, trade sky ambient for the
+    // practical fixtures and open the exposure slightly.
+    const indoorTarget = indoorFactor(this.world?.plan?.rooms, body.x, body.y, body.z, FLOOR_H);
+    this._indoor = (this._indoor ?? indoorTarget)
+      + (indoorTarget - (this._indoor ?? indoorTarget))
+        * Math.min(1, Math.max(0, frameDt || 0.016) * LOOK.adaptRate);
+    const indoor = this._indoor * (this.travel?.inSpace ? 0 : 1);
+    const I = LOOK.indoor;
+    this.renderer.toneMappingExposure = (LOOK.exposure + (I.exposure - LOOK.exposure) * indoor)
+      - this._aquariumMood * 0.25;
+    const envScale = 1 + (I.env - 1) * indoor;
+    this.scene.environmentIntensity = LOOK.envIntensity * envScale - this._aquariumMood * 0.3;
+    if (this.hemi) this.hemi.intensity = LOOK.hemiIntensity * (1 + (I.hemi - 1) * indoor);
     // Just behind the eye, so it never blows out whatever you are looking at
     // point-blank.
     if (this.fillLight) {
       this.fillLight.position.set(p.x, p.y + 0.35, p.z);
       this.fillLight.color.setHex(insideAquarium ? 0x9b9d61 : 0xfff0dd);
-      this.fillLight.intensity = insideAquarium ? 0.38 : 1.6;
+      this.fillLight.intensity = insideAquarium ? 0.38
+        : LOOK.outdoorCameraFill + (I.cameraFill - LOOK.outdoorCameraFill) * indoor;
     }
     const pool = this.lightPool;
     const best = this._nearestFixtures;
@@ -746,15 +786,17 @@ class Game {
       best[slot] = f;
     }
 
+    // The preset decides how many of the pool are live (lights cost per pixel).
+    const live = Math.min(pool.length, this.graphics?.preset.practicalLights ?? pool.length);
     for (let i = 0; i < pool.length; i++) {
-      const hit = best[i];
+      const hit = i < live ? best[i] : null;
       pool[i].visible = !!hit;
       if (hit) {
         pool[i].position.set(hit.x, hit.y, hit.z);
         pool[i].color.setHex(hit.color);
         // Keep doorway illumination stable. Abrupt simulated electrical dips
         // read as a render fault when the fixture is just outside the view.
-        pool[i].intensity = 4.8 * hit.intensity;
+        pool[i].intensity = LOOK.indoor.fixtureIntensity * hit.intensity;
       }
     }
   }
@@ -1280,12 +1322,15 @@ class Game {
     await drain(this.world.generate(), 0, 0.55, 'GENERATING TERRAIN');
 
     this.effects = new Effects(this.scene);
+    this.effects.setQuality(this.graphics.preset);
     // Additive, depth-less, and drawn every time a shot goes out -- exactly the
     // thing that must not turn into an occluder during the AO prepass.
     this.ssaoPass.exclude.push(
       this.effects.tracers,
       this.effects.flames,
       this.effects.smoke,
+      this.effects.sparks,
+      this.effects.decals,
     );
     setProgress(0.6, 'BUILDING TERRAIN');
     // Photographed ground if the art pack is installed, procedural bake if not.
@@ -2648,7 +2693,7 @@ class Game {
             tr.normal.x, tr.normal.y, tr.normal.z);
         } else {
           const color = this._impactColor(tr.prop);
-          this.effects.blockImpact(
+          this.effects.bulletImpact(
             tr.point.x + tr.normal.x * 0.02,
             tr.point.y + tr.normal.y * 0.02,
             tr.point.z + tr.normal.z * 0.02,
@@ -4479,13 +4524,14 @@ class Game {
 
     this._updateSunShadow();
 
-    // World through the post chain, then the viewmodel straight to the screen
-    // with a cleared depth buffer so the gun never intersects geometry.
+    // World through the post chain. The viewmodel is drawn inside it, over a
+    // cleared depth buffer so the gun never intersects geometry.
     this.portals.setFrameTime(frameDt);
+    const portalCap = this.graphics?.preset.portalQuality ?? 2;
+    if (this.portals.viewQuality > portalCap) this.portals.viewQuality = portalCap;
     this.portals.renderViews(this.renderer, this.scene, this.camera);
-    this.composer.render();
-    this.renderer.clearDepth();
-    this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+    this.viewModelPass.enabled = true;
+    this.composer.render(frameDt);
   }
 
   _renderStatic() {
@@ -4493,6 +4539,7 @@ class Game {
     this.sky.updateMatrix();
     this.sky.updateMatrixWorld(true);
     this.sky.material.uniforms.time.value = this.elapsed;
+    this.viewModelPass.enabled = false;
     this.composer.render();
   }
 
@@ -4560,6 +4607,7 @@ class Game {
       }
       if (ticks === MAX_TICKS_PER_FRAME) this.acc = 0;
 
+      this.graphics?.sample(frameDt * 1000);
       this.hud.update(frameDt);
       this.importantButton?.update(frameDt);
       this._updateHUD();

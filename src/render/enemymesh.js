@@ -136,6 +136,23 @@ export function buildEnemyMesh(type) {
     let m = remap.get(o.material);
     if (!m) {
       m = o.material.clone();
+      if (m.isMeshStandardMaterial) {
+        // Material.clone() drops onBeforeCompile, which silently stripped the
+        // skin's subsurface patch from every live zombie. Chain it back in
+        // ahead of the rim, with a cache key per source patch.
+        const source = o.material;
+        const base = source.onBeforeCompile;
+        if (base === THREE.Material.prototype.onBeforeCompile) {
+          m.onBeforeCompile = addRim;
+        } else {
+          const key = `rim|${source.customProgramCacheKey()}`;
+          m.onBeforeCompile = (shader, renderer) => {
+            base.call(source, shader, renderer);
+            addRim(shader);
+          };
+          m.customProgramCacheKey = () => key;
+        }
+      }
       remap.set(o.material, m);
       g.userData.materials.push(m);
     }
@@ -145,6 +162,33 @@ export function buildEnemyMesh(type) {
   });
   return g;
 }
+
+/**
+ * A faint cool rim on every zombie.
+ *
+ * The new lighting is darker between fixtures and against bright sky, and a
+ * grey-green body standing in shade lost its outline. A fresnel term adds
+ * light only at grazing angles -- the silhouette -- so the read improves
+ * without flattening the body's own shading. One shared function and one
+ * shared uniform, so every clone keeps sharing one program.
+ */
+export const ZOMBIE_RIM = {
+  color: { value: new THREE.Color(0.32, 0.4, 0.5) },
+  power: { value: 2.6 },
+};
+function addRim(shader) {
+  shader.uniforms.uRimColor = ZOMBIE_RIM.color;
+  shader.uniforms.uRimPower = ZOMBIE_RIM.power;
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimPower;')
+    .replace('#include <lights_fragment_begin>', `
+      {
+        float rimFacing = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
+        totalEmissiveRadiance += uRimColor * pow(rimFacing, uRimPower);
+      }
+      #include <lights_fragment_begin>`);
+}
+addRim.isRim = true;
 
 /** Dispose the per-instance materials created by buildEnemyMesh. */
 export function disposeEnemyMesh(group) {
