@@ -14,7 +14,7 @@ security work, and other normal gameplay improvements are deliberately omitted.
 
 ## Before you start
 
-- Choose **SOLO SURVIVAL** for the simplest way to see the complete set.
+- Choose **PLAY SOLO** for the simplest way to see the complete set.
 - Use `E` to interact. On touch devices, use **USE** instead.
 - The facility floor plan changes with the world seed, so compass directions
   are not fixed. Named rooms and their progression order remain recognizable.
@@ -209,7 +209,7 @@ unarmoured mini-boss. Its animated paperclip silhouette, eyes, pupils, hopping
 movement, boss health bar, announcement, and adaptive-music pressure are unique
 to the encounter.
 
-**How to find it:** Start **SOLO SURVIVAL** or a co-op horde and reach wave
+**How to find it:** Start **PLAY SOLO** or a co-op horde and reach wave
 five. Clippy leads the spawn queue for that wave, so the health bar and
 **CLIPPY HAS A SUGGESTION** feed message appear while the horde is still active.
 

@@ -95,10 +95,11 @@ fasteners, a ribbed grip, power cabling, and a luminous reactor. Portals open
 with an expanding aperture, animated energy filaments and orbital sparks;
 firing sends a plasma streak and crossing triggers a brief energy/FOV pulse.
 
-**Solo** — press `SOLO SURVIVAL`.
+**Solo** — press `PLAY SOLO`.
 
-**Co-op** — type a name, press `HOST CO-OP`, and read out the six-character room
-code. Anyone else opens the same URL, types the code, and presses `JOIN`. Rooms
+**Co-op** — press `PLAY CO-OP`, type a name, press `HOST GAME`, and read out the
+six-character room code. Anyone else opens the same URL, goes to `PLAY CO-OP`,
+types the code, and presses `JOIN`. Rooms
 start code-only; a host can deliberately enable the public checkbox to put the
 chosen display name and room code in the lobby list.
 
