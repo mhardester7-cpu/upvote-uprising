@@ -190,118 +190,190 @@
 </div>
 
 <div id="overlay" class="asset-loading">
-  <!-- loading -->
-  <div class="panel" id="panel-load">
-    <h1>REDDIT <em>BUILT THIS GAME</em></h1>
-    <div class="tag">UPVOTE UPRISING · CO-OP WAVE SURVIVAL</div>
-    <div id="loading">GENERATING WORLD</div>
-    <div id="loadbar"><div id="loadfill"></div></div>
+  <!-- Loading. Brand first, then honest progress: the stage the loader is on,
+       its percentage, and a rotating gameplay tip (src/ui/loading.js). -->
+  <div class="panel" id="panel-load" role="status" aria-live="polite">
+    <div class="brand brand-center">
+      <div class="brand-kicker"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 13h5.5v8h7v-8H21z"/></svg>REDDIT BUILT THIS GAME</div>
+      <h1 class="brand-name">UPVOTE <em>UPRISING</em></h1>
+      <div class="brand-tag">CO-OP WAVE SURVIVAL</div>
+    </div>
+    <div class="load-box">
+      <div class="load-row">
+        <div id="loading">GENERATING WORLD</div>
+        <div id="loadpct">0%</div>
+      </div>
+      <div id="loadbar"><div id="loadfill"></div></div>
+      <div class="load-tip" id="load-tip"><span class="load-tip-label">TIP</span><span id="load-tip-text"></span></div>
+    </div>
   </div>
 
-  <!-- main menu -->
+  <!-- Main menu: brand, one primary action, the rest as a quiet list. The
+       3D scene keeps orbiting behind it. -->
   <div class="panel hidden" id="panel-menu">
-    <h1>REDDIT <em>BUILT THIS GAME</em></h1>
-    <div class="tag">UPVOTE UPRISING · CO-OP WAVE SURVIVAL</div>
-    <div class="menu-actions">
-      <button class="btn" id="btn-play" disabled>SOLO SURVIVAL</button>
-      <!-- Controls are available on demand instead of occupying the menu. -->
-      <button class="btn small keys-desktop" id="btn-settings">CONTROLS</button>
-      <!-- Shown only when downloaded art is installed. -->
-      <button class="btn small ghost" id="btn-credits" hidden>ART CREDITS</button>
-    </div>
-
-    <div class="mp">
-      <div class="mp-title">MULTIPLAYER</div>
-      <div class="mp-row">
-        <input id="mp-name" class="fld" maxlength="16" placeholder="YOUR NAME"
-               aria-label="Player name" autocomplete="off" spellcheck="false">
-        <input id="mp-code" class="fld code" maxlength="6" placeholder="CODE"
-               aria-label="Room code" autocomplete="off" spellcheck="false">
-      </div>
-      <div class="mp-row">
-        <button class="btn small" id="btn-host" disabled>HOST CO-OP</button>
-        <button class="btn small" id="btn-join" disabled>JOIN</button>
-      </div>
-      <div class="mp-hint">SURVIVE THE WAVES TOGETHER — UP TO 8 PLAYERS</div>
-      <!-- Loadout is the player's own, not the room's: a joiner picks theirs
-           too, which is why this sits outside the host-only controls above. -->
-      <div class="mp-row">
-        <select id="mp-loadout" class="fld" aria-label="Multiplayer loadout"></select>
-      </div>
-      <div class="mp-hint" id="mp-loadout-hint"></div>
-      <label class="mp-vis" for="mp-public">
-        <input type="checkbox" id="mp-public">
-        LIST MY GAME PUBLICLY — ANYONE CAN JOIN
-      </label>
-      <div class="mp-status" id="mp-status"></div>
-      <div class="mp-listhead">
-        <span>PUBLIC GAMES</span><b id="mp-count"></b>
-      </div>
-      <div class="mp-rooms" id="mp-rooms"></div>
-    </div>
-    <div class="accountrow">
+    <div class="menu-corner" id="account-corner">
       <span class="who" id="account-who">PLAYING AS <b>GUEST</b></span>
-      <span id="credits"><b id="credits-num">0</b> CREDITS</span>
-    </div>
-    <div class="btnrow">
-      <button class="btn ghost small" id="btn-shop">SHOP</button>
+      <span id="credits" title="Credits"><i class="cr-gem" aria-hidden="true"></i><b id="credits-num">0</b> CR</span>
       <button class="btn ghost small" id="btn-account" hidden disabled>SIGN IN</button>
     </div>
-    <label class="legal-consent" for="legal-consent">
-      <input id="legal-consent" type="checkbox">
-      <span>I AM AT LEAST 13 AND AGREE TO THE
-        <a href="/terms.html" target="_blank" rel="noopener noreferrer">TERMS</a>
-        AND ACKNOWLEDGE THE
-        <a href="/privacy.html" target="_blank" rel="noopener noreferrer">PRIVACY POLICY</a>.
-      </span>
-    </label>
-    <div id="legal-note">ACCEPTANCE IS REQUIRED BEFORE PLAYING</div>
-    <!-- Current concurrency and the durable number of runs started. Both come
-         from the server; the row stays collapsed until the first reply. -->
-    <div class="livecount" id="live-stats" hidden>
-      <span class="live-now" id="livecount"></span>
-      <span class="playcount" id="playcount"></span>
+
+    <div class="menu-main">
+      <div class="brand">
+        <div class="brand-kicker"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 13h5.5v8h7v-8H21z"/></svg>REDDIT BUILT THIS GAME</div>
+        <h1 class="brand-name">UPVOTE <em>UPRISING</em></h1>
+        <div class="brand-tag">CO-OP WAVE SURVIVAL</div>
+      </div>
+
+      <nav class="menu-actions" aria-label="Main menu">
+        <button class="btn btn-hero" id="btn-play" data-autofocus>
+          <span class="btn-hero-main">PLAY SOLO</span>
+          <span class="btn-hero-sub">SOLO SURVIVAL · HOLD OUT AS LONG AS YOU CAN</span>
+        </button>
+        <button class="nav-item" id="btn-coop"><span>PLAY CO-OP</span><small>UP TO 8 PLAYERS</small></button>
+        <button class="nav-item" id="btn-loadout"><span>LOADOUT</span><small id="nav-loadout-name">RANGER</small></button>
+        <button class="nav-item" id="btn-shop"><span>SHOP</span><small>SKINS · FINISHES</small></button>
+        <button class="nav-item" id="btn-settings"><span>SETTINGS</span><small>CONTROLS · AUDIO · GRAPHICS</small></button>
+        <button class="nav-item" id="btn-howto"><span>HOW TO PLAY</span></button>
+        <!-- Shown only when downloaded art is installed. -->
+        <button class="nav-item" id="btn-credits" hidden><span>ART CREDITS</span></button>
+      </nav>
+
+      <!-- Required once per policy version. Calm until someone tries to play
+           without it; then it explains itself in place (src/ui/legal.js). -->
+      <div class="consent" id="consent-card">
+        <label class="legal-consent" for="legal-consent">
+          <input id="legal-consent" type="checkbox">
+          <span>I am at least 13 and agree to the
+            <a href="/terms.html" target="_blank" rel="noopener noreferrer">Terms</a>
+            and acknowledge the
+            <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
+          </span>
+        </label>
+        <div id="legal-note" aria-live="polite"></div>
+      </div>
+
+      <div class="menu-toast" id="menu-toast" role="alert" hidden></div>
+
+      <!-- Current concurrency and the durable number of runs started. Both come
+           from the server; the row stays collapsed until the first reply. -->
+      <div class="livecount" id="live-stats" hidden>
+        <span class="live-now" id="livecount"></span>
+        <span class="playcount" id="playcount"></span>
+      </div>
     </div>
+  </div>
+
+  <!-- Co-op: its own screen. Name, host, join by code, public lobby list. -->
+  <div class="panel screen hidden" id="panel-coop" aria-labelledby="coop-title">
+    <div class="screen-head">
+      <button class="back" id="btn-coop-back" data-back aria-label="Back to main menu">BACK</button>
+      <h2 id="coop-title">PLAY CO-OP</h2>
+      <span class="screen-meta">UP TO 8 · SHARED COINS · REVIVES</span>
+    </div>
+
+    <label class="fld-label" for="mp-name">YOUR NAME</label>
+    <input id="mp-name" class="fld" maxlength="16" placeholder="PLAYER"
+           autocomplete="off" spellcheck="false" data-autofocus>
+
+    <div class="coop-grid">
+      <section class="card coop-card" aria-labelledby="host-title">
+        <h3 id="host-title">HOST A GAME</h3>
+        <p class="card-copy">Open a room and read the code out to friends.</p>
+        <label class="toggle" for="mp-public">
+          <input type="checkbox" id="mp-public" role="switch">
+          <span class="toggle-track" aria-hidden="true"></span>
+          <span class="toggle-text">
+            <b>LIST MY GAME PUBLICLY — ANYONE CAN JOIN</b>
+            <small>Off: only people with the code can join. On: your name and code appear in the public list.</small>
+          </span>
+        </label>
+        <button class="btn" id="btn-host">HOST GAME</button>
+        <div class="hosted hidden" id="coop-hosted">
+          <div class="hosted-label">ROOM CODE</div>
+          <div class="hosted-row">
+            <span class="room-code" id="coop-code"></span>
+            <button class="btn ghost small copy-btn" id="btn-copy-code" data-copy="coop-code">COPY</button>
+          </div>
+          <div class="hosted-sub">Building the world — share the code while you wait.</div>
+        </div>
+      </section>
+
+      <section class="card coop-card" aria-labelledby="join-title">
+        <h3 id="join-title">JOIN BY CODE</h3>
+        <p class="card-copy">Six letters and numbers, from whoever is hosting.</p>
+        <input id="mp-code" class="fld code" maxlength="6" placeholder="ABC234"
+               aria-label="Room code" autocomplete="off" spellcheck="false"
+               autocapitalize="characters" inputmode="text">
+        <button class="btn secondary" id="btn-join">JOIN</button>
+      </section>
+    </div>
+
+    <div class="mp-status" id="mp-status" role="status" aria-live="polite"></div>
+
+    <section class="lobby" aria-labelledby="lobby-title">
+      <div class="mp-listhead">
+        <span id="lobby-title">PUBLIC GAMES</span><b id="mp-count"></b>
+      </div>
+      <div class="mp-rooms" id="mp-rooms"></div>
+    </section>
+  </div>
+
+  <!-- Loadout: the kit a free-for-all respawns with. Cards, not a select. -->
+  <div class="panel screen hidden" id="panel-loadout" aria-labelledby="loadout-title">
+    <div class="screen-head">
+      <button class="back" id="btn-loadout-back" data-back aria-label="Back to main menu">BACK</button>
+      <h2 id="loadout-title">LOADOUT</h2>
+      <span class="screen-meta">FREE-FOR-ALL KIT</span>
+    </div>
+    <p class="screen-copy">What you respawn with in a free-for-all. Co-op starts everyone on a pistol and you earn the rest.</p>
+    <div class="loadout-grid" id="mp-loadout" role="radiogroup" aria-label="Loadout"></div>
+    <div class="mp-hint" id="mp-loadout-hint"></div>
   </div>
 
   <!-- sign in / sign up -->
-  <div class="panel hidden" id="panel-auth">
-    <h2>ACCOUNT</h2>
+  <div class="panel screen hidden" id="panel-auth" aria-labelledby="auth-title">
+    <div class="screen-head">
+      <button class="back" id="btn-auth-back" data-back aria-label="Back to main menu">BACK</button>
+      <h2 id="auth-title">ACCOUNT</h2>
+    </div>
     <div class="note" id="auth-note">
       Sign in to carry your credits and skins between devices. Playing as a
       guest saves to this browser only.
     </div>
-    <input class="field" id="auth-email" type="email" autocomplete="email"
-           placeholder="EMAIL" aria-label="Email" spellcheck="false">
-    <input class="field" id="auth-password" type="password"
-           autocomplete="current-password" placeholder="PASSWORD" aria-label="Password">
-    <input class="field" id="auth-password-confirm" type="password"
-           autocomplete="new-password" placeholder="CONFIRM PASSWORD (NEW ACCOUNTS)"
-           aria-label="Confirm password for a new account">
-    <div class="auth-policy">
-      New accounts require at least 10 characters, including a letter and number. Account data is
-      handled under the <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
-    </div>
-    <div class="msg" id="auth-msg"></div>
-    <div class="btnrow">
-      <button class="btn small" id="btn-signin" hidden disabled>SIGN IN</button>
-      <button class="btn ghost small" id="btn-signup" hidden disabled>CREATE ACCOUNT</button>
-      <button class="btn ghost small hidden" id="btn-signout" hidden disabled>SIGN OUT</button>
-      <button class="btn ghost small" id="btn-auth-back">BACK</button>
+    <div class="auth-form">
+      <label class="fld-label" for="auth-email">EMAIL</label>
+      <input class="field" id="auth-email" type="email" autocomplete="email"
+             placeholder="you@example.com" spellcheck="false" data-autofocus>
+      <label class="fld-label" for="auth-password">PASSWORD</label>
+      <input class="field" id="auth-password" type="password"
+             autocomplete="current-password" placeholder="••••••••••">
+      <label class="fld-label" for="auth-password-confirm">CONFIRM PASSWORD <small>NEW ACCOUNTS</small></label>
+      <input class="field" id="auth-password-confirm" type="password"
+             autocomplete="new-password" placeholder="••••••••••">
+      <div class="auth-policy">
+        New accounts require at least 10 characters, including a letter and number. Account data is
+        handled under the <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
+      </div>
+      <div class="msg" id="auth-msg" role="status" aria-live="polite"></div>
+      <div class="btnrow">
+        <button class="btn" id="btn-signin" hidden disabled>SIGN IN</button>
+        <button class="btn ghost" id="btn-signup" hidden disabled>CREATE ACCOUNT</button>
+        <button class="btn ghost hidden" id="btn-signout" hidden disabled>SIGN OUT</button>
+      </div>
     </div>
   </div>
 
   <!-- shop -->
-  <div class="panel hidden" id="panel-shop">
-    <h2>ARMOURY</h2>
-    <div class="accountrow" style="margin-bottom:18px">
-      <span><b id="shop-credits-num">0</b> CREDITS</span>
+  <div class="panel screen hidden" id="panel-shop" aria-labelledby="shop-title">
+    <div class="screen-head">
+      <button class="back" id="btn-shop-back" data-back aria-label="Back to main menu">BACK</button>
+      <h2 id="shop-title">SHOP</h2>
+      <span class="screen-meta credit-pill"><i class="cr-gem" aria-hidden="true"></i><b id="shop-credits-num">0</b> CR</span>
     </div>
-    <div class="msg" id="shop-msg"></div>
 
     <!-- One tab at a time. Three stacked grids meant twenty-four cards down a
          single scroll, with the three systems reading as one confusing list. -->
-    <div class="shop-tabs" id="shop-tabs"></div>
+    <div class="shop-tabs tabs" id="shop-tabs"></div>
 
     <div class="shop-body">
       <!-- The thing you are actually buying, big, on a gun you chose. A
@@ -312,42 +384,65 @@
         <div class="hero-guns" id="hero-guns"></div>
       </div>
       <div class="hero-meta">
-        <div class="hero-name" id="hero-name">&nbsp;</div>
         <div class="hero-rar" id="hero-rar"></div>
+        <div class="hero-name" id="hero-name">&nbsp;</div>
         <div class="hero-blurb" id="hero-blurb"></div>
         <div class="hero-foot">
           <div class="hero-price" id="hero-price"></div>
           <button class="btn small" id="hero-act">EQUIP</button>
         </div>
         <div class="armoury-note" id="hero-note"></div>
+        <div class="msg" id="shop-msg" role="status" aria-live="polite"></div>
       </div>
     </div>
 
     <div id="shop-grid"></div>
-    <button class="btn ghost small" id="btn-shop-back">BACK</button>
   </div>
 
-
-
   <!-- pause -->
-  <div class="panel hidden" id="panel-pause">
-    <h2>PAUSED</h2>
-    <div class="stats" id="pause-stats"></div>
-    <button class="btn" id="btn-resume">RESUME</button>
-    <button class="btn small keys-desktop" id="btn-settings-pause">CONTROLS</button>
-    <button class="btn small ghost" id="btn-quit">QUIT TO MENU</button>
+  <div class="panel hidden" id="panel-pause" aria-labelledby="pause-title">
+    <div class="pause-wrap">
+      <div class="pause-main">
+        <h2 id="pause-title">PAUSED</h2>
+        <div class="stat-strip" id="pause-stats"></div>
+        <div class="pause-actions" id="pause-actions">
+          <button class="btn" id="btn-resume" data-autofocus>RESUME</button>
+          <button class="nav-item" id="btn-settings-pause"><span>SETTINGS</span></button>
+          <button class="nav-item" id="btn-howto-pause"><span>HOW TO PLAY</span></button>
+          <button class="nav-item danger" id="btn-quit"><span>QUIT TO MENU</span></button>
+        </div>
+        <div class="confirm hidden" id="quit-confirm" role="alertdialog" aria-labelledby="quit-q">
+          <div class="confirm-q" id="quit-q">LEAVE THIS RUN?</div>
+          <p class="confirm-copy" id="quit-copy">Your score so far is lost. Credits are only banked when a run ends.</p>
+          <div class="btnrow">
+            <button class="btn ghost" id="btn-quit-cancel" data-autofocus>STAY</button>
+            <button class="btn danger" id="btn-quit-confirm">QUIT TO MENU</button>
+          </div>
+        </div>
+      </div>
+      <!-- Co-op only: the room code to read out, and who is in it. -->
+      <aside class="card room-card hidden" id="pause-room" aria-label="Room">
+        <div class="hosted-label">ROOM CODE</div>
+        <div class="hosted-row">
+          <span class="room-code" id="pause-code"></span>
+          <button class="btn ghost small copy-btn" id="btn-copy-pause" data-copy="pause-code">COPY</button>
+        </div>
+        <div class="party-head">PLAYERS</div>
+        <ul class="party" id="pause-party"></ul>
+      </aside>
+    </div>
   </div>
 
   <!-- Art credits. Hidden entirely when no downloaded art is installed, because
        procedural art owes nobody attribution. Most of what the fetcher installs
        is CC-BY, whose one obligation is that this list exists and is reachable
        by a player -- see src/ui/credits.js. -->
-  <div class="panel hidden" id="panel-credits">
-    <h2>ART CREDITS</h2>
-    <div class="credits-scroll" id="credits-body"></div>
-    <div class="btn-row">
-      <button class="btn" id="btn-credits-back">BACK</button>
+  <div class="panel screen hidden" id="panel-credits" aria-labelledby="credits-title">
+    <div class="screen-head">
+      <button class="back" id="btn-credits-back" data-back aria-label="Back to main menu">BACK</button>
+      <h2 id="credits-title">ART CREDITS</h2>
     </div>
+    <div class="credits-scroll" id="credits-body"></div>
   </div>
 
   <!-- Compact, dismissible release card shown beside the menu automatically. -->
@@ -385,22 +480,106 @@
     </div>
   </aside>
 
-  <!-- key bindings -->
-  <div class="panel hidden" id="panel-settings">
-    <h2>CONTROLS</h2>
-    <div id="bind-note"></div>
-    <div id="binds"></div>
-    <div class="btn-row">
-      <button class="btn small" id="btn-binds-reset">RESET DEFAULTS</button>
-      <button class="btn" id="btn-binds-back">BACK</button>
+  <!-- settings: tabs over gameplay, graphics, audio, controls, accessibility -->
+  <div class="panel screen hidden" id="panel-settings" aria-labelledby="settings-title">
+    <div class="screen-head">
+      <button class="back" id="btn-binds-back" data-back aria-label="Close settings">BACK</button>
+      <h2 id="settings-title">SETTINGS</h2>
+      <span class="screen-meta">SAVED AUTOMATICALLY</span>
+    </div>
+    <div class="tabs settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections"></div>
+    <div class="settings-body" id="settings-body">
+      <div class="settings-pane" id="pane-gameplay" role="tabpanel"></div>
+      <div class="settings-pane" id="pane-graphics" role="tabpanel"></div>
+      <div class="settings-pane" id="pane-audio" role="tabpanel"></div>
+      <div class="settings-pane" id="pane-controls" role="tabpanel">
+        <p class="touch-only pane-note">On a touch screen the controls are drawn over the game: left thumb moves, right thumb aims, buttons on the right fire, jump and use. Key bindings below apply when a keyboard and mouse are connected.</p>
+        <div id="bind-note" aria-live="polite"></div>
+        <div id="binds"></div>
+        <div class="pane-foot">
+          <button class="btn ghost small" id="btn-binds-reset">RESET DEFAULTS</button>
+        </div>
+      </div>
+      <div class="settings-pane" id="pane-accessibility" role="tabpanel"></div>
+    </div>
+  </div>
+
+  <!-- How to play: shown once before the first run, reopenable any time. -->
+  <div class="panel screen hidden" id="panel-howto" aria-labelledby="howto-title">
+    <div class="screen-head">
+      <button class="back" id="btn-howto-back" data-back aria-label="Close how to play">BACK</button>
+      <h2 id="howto-title">HOW TO PLAY</h2>
+      <span class="screen-meta" id="howto-step"></span>
+    </div>
+    <div class="howto-grid">
+      <section class="card howto-card">
+        <div class="howto-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="17"/><circle cx="24" cy="24" r="8"/><path d="M24 3v9M24 36v9M3 24h9M36 24h9"/></svg>
+        </div>
+        <h3>SURVIVE THE WAVES</h3>
+        <ul>
+          <li>Zombies come in waves. Each wave is bigger than the last.</li>
+          <li>Kills pay <b class="gold">coins</b>. Spend them on doors, chests and the mystery box.</li>
+          <li>Between waves, open the <b>armoury</b> to upgrade the gun in your hands.</li>
+        </ul>
+      </section>
+      <section class="card howto-card">
+        <div class="howto-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><rect x="5" y="13" width="38" height="24" rx="4"/><path d="M12 21h3M19 21h3M26 21h3M33 21h3M15 29h18"/></svg>
+        </div>
+        <h3>CONTROLS</h3>
+        <div class="keys-desktop howto-keys" id="howto-keys"></div>
+        <ul class="touch-only">
+          <li>Left thumb anywhere low on the screen moves; drag the right side to aim.</li>
+          <li>FIRE, AIM, JUMP and USE sit under your right thumb. ARM opens the armoury.</li>
+          <li>The II button pauses.</li>
+        </ul>
+      </section>
+      <section class="card howto-card">
+        <div class="howto-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><circle cx="17" cy="17" r="6"/><circle cx="33" cy="17" r="6"/><path d="M6 39c1-7 6-11 11-11s10 4 11 11M22 39c1-7 6-11 11-11s9 4 10 11"/></svg>
+        </div>
+        <h3>CO-OP</h3>
+        <ul>
+          <li>Host a room and share its six-character code, or join a public game.</li>
+          <li>The party shares <b class="gold">one coin pot</b> and one score.</li>
+          <li>At zero health you go down. Stand next to a downed partner to <b>revive</b> them before they bleed out.</li>
+        </ul>
+      </section>
+      <section class="card howto-card howto-secret">
+        <div class="howto-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><path d="M24 6c-8 0-13 6-13 13 0 5 3 8 5 10v6h16v-6c2-2 5-5 5-10 0-7-5-13-13-13zM18 41h12"/><path d="M22 19a3 3 0 1 1 4 3c-1 1-2 2-2 4M24 30v.5"/></svg>
+        </div>
+        <h3>LOOK AROUND</h3>
+        <ul>
+          <li>The facility is bigger than it looks, and it was built by the community.</li>
+          <li>Secrets are hidden around the facility. Press things. Look closely. Some of them look back.</li>
+        </ul>
+      </section>
+    </div>
+    <div class="screen-foot">
+      <button class="btn ghost" id="btn-howto-skip">SKIP</button>
+      <button class="btn" id="btn-howto-go">GOT IT</button>
     </div>
   </div>
 
   <!-- game over -->
-  <div class="panel hidden" id="panel-dead">
-    <h2 style="color:var(--danger)">YOU DIED</h2>
-    <div class="stats" id="dead-stats"></div>
-    <button class="btn" id="btn-restart">PLAY AGAIN</button>
+  <div class="panel hidden" id="panel-dead" aria-labelledby="dead-title">
+    <div class="dead-head">
+      <div class="dead-kicker" id="dead-kicker">RUN OVER</div>
+      <h2 id="dead-title">YOU DIED</h2>
+      <div class="dead-cause" id="dead-cause"></div>
+    </div>
+    <div class="dead-best" id="dead-best"></div>
+    <div class="stat-grid" id="dead-stats"></div>
+    <div class="dead-party hidden" id="dead-party-wrap">
+      <div class="party-head">PARTY</div>
+      <ul class="party" id="dead-party"></ul>
+    </div>
+    <div class="dead-actions">
+      <button class="btn" id="btn-restart" data-autofocus>PLAY AGAIN</button>
+      <button class="btn ghost" id="btn-dead-menu">MAIN MENU</button>
+    </div>
   </div>
 </div>
 

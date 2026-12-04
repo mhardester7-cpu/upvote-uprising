@@ -7,7 +7,7 @@ const html = await readPageSource();
 const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 
 const panelAt = html.indexOf('id="panel-patchnotes"');
-const panelEnd = html.indexOf('<!-- key bindings -->', panelAt);
+const panelEnd = html.indexOf('</aside>', panelAt);
 const panel = html.slice(panelAt, panelEnd);
 
 test('the menu automatically carries a compact release card at its side', () => {
@@ -38,7 +38,8 @@ test('release card closes accessibly by button or Escape and fits narrow screens
   assert.match(main, /btn-patchnotes-close'[\s\S]*closePatchnotes/);
   assert.match(main, /_patchnotesDismissed = true;[\s\S]*_setPatchnotesVisible\(false\)/);
   assert.match(main, /event\.key !== 'Escape'[\s\S]*closePatchnotes\(\)/);
-  assert.match(html, /@media \(max-width: 720px\) \{[\s\S]*#panel-patchnotes/);
+  // Too narrow to sit beside the menu: it drops into the page flow below it.
+  assert.match(html, /@media \(max-width: \d+px\) \{\s*#overlay\.patch-open \{ display: block; \}\s*#panel-patchnotes \{\s*position: static;/);
 });
 
 test('release card is spent when play starts and stays hidden on pause', () => {

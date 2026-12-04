@@ -18,5 +18,5 @@ test('account entry and submission controls are hidden in the public markup', as
   for (const id of ['btn-account', 'btn-signin', 'btn-signup', 'btn-signout']) {
     assert.match(html, new RegExp(`<button[^>]*id="${id}"[^>]*hidden`), `${id} is visible`);
   }
-  assert.match(html, /<div class="panel hidden" id="panel-auth">/);
+  assert.match(html, /<div class="panel[^"]*\bhidden\b[^"]*" id="panel-auth"/);
 });
