@@ -31,7 +31,12 @@
 
 <div id="hud" class="hidden">
   <div id="damage"></div>
-  <div id="lowhp"></div>
+  <div id="lowhp"><i></i></div>
+  <div id="healfx"></div>
+
+  <!-- Directional damage: an arc around the crosshair per recent attacker,
+       rotated toward where the hit came from. Pooled; hud.js recycles them. -->
+  <div id="dmgdir"></div>
 
   <div id="crosshair" style="--gap:5px">
     <i class="h" id="ch-up"></i>
@@ -40,7 +45,7 @@
     <i class="v" id="ch-right"></i>
     <i id="ch-dot"></i>
   </div>
-  <div id="hitmarker"><span></span><span></span><span></span><span></span></div>
+  <div id="hitmarker"><span></span><span></span><span></span><span></span><b></b></div>
 
   <div id="scope">
     <div class="lens"></div>
@@ -103,69 +108,99 @@
     <div class="hud2">x3.0</div>
   </div>
 
-  <!-- Free-for-all scoreboard. Hidden outside FFA; the co-op HUD already says
-       everything a co-op player needs. -->
-  <div id="ffa" class="hidden">
-    <div id="ffa-head">FIRST TO <b id="ffa-target">20</b></div>
-    <div id="ffa-rows"></div>
-  </div>
-
-  <div id="score">SCORE <b id="score-num">0</b></div>
-  <div id="coins">COINS <b id="coin-num">0</b></div>
-
-  <!-- Boss bar. Sits high and centred: during a boss wave it is the single
-       most important number on screen, and the core is what it is measuring. -->
-  <div id="bossbar" class="hidden">
-    <div id="boss-name">ABOMINATION</div>
-    <div id="boss-track"><div id="boss-fill"></div></div>
-  </div>
-  <div id="streak">
-    <div id="streak-count">x0</div>
-    <div id="streak-name"></div>
-    <div id="streak-bar"><div id="streak-fill"></div></div>
-    <div id="streak-buffs"></div>
-  </div>
-  <div id="topbar">
-    <div id="wave-num">WAVE 1</div>
-    <div id="wave-sub">0 / 0 ELIMINATED</div>
-    <div id="roomtag"><span id="roomtag-code"></span><span id="roomtag-players"></span></div>
-  </div>
-  <div id="feed"></div>
-  <div id="announce"></div>
-  <div id="travelhud"></div>
   <div id="trackers"></div>
   <div id="chestmarks"></div>
   <div id="downmarks"></div>
-  <div id="revive">
-    <div class="rv-title" id="rv-title"></div>
-    <div class="rv-sub" id="rv-sub"></div>
-    <div class="rv-bar"><div class="rv-fill" id="rv-fill"></div></div>
-  </div>
   <div id="waypoint">
     <div id="wp-arrow"></div>
     <div id="wp-label"></div>
   </div>
-  <div id="prompt"></div>
-  <div id="effects"></div>
 
-  <div id="vitals">
-    <div id="hp-row">
-      <div id="hp-num">100</div>
-      <div id="hp-label">HEALTH</div>
+  <!-- Left column: economy and squad at the top, vitals pinned to the bottom. -->
+  <div id="hud-left" class="hud-col">
+    <div id="econ">
+      <div id="coins" class="econ-row">
+        <i class="coin-ico" aria-hidden="true"></i><b id="coin-num">0</b>
+        <span class="econ-lbl">COINS</span>
+        <span class="econ-shared">SHARED POT</span>
+        <span class="econ-pop" id="coin-pop"></span>
+      </div>
+      <div id="score" class="econ-row">
+        <span class="econ-lbl">SCORE</span><b id="score-num">0</b>
+        <span class="econ-pop" id="score-pop"></span>
+      </div>
     </div>
-    <div id="hp-bar"><div id="hp-fill"></div></div>
-    <div id="gauntlet">
-      <div id="gems"></div>
-      <div id="snap-hint"></div>
+    <div id="streak">
+      <div id="streak-top"><div id="streak-count">x0</div><div id="streak-name"></div></div>
+      <div id="streak-bar"><div id="streak-fill"></div></div>
+      <div id="streak-buffs"></div>
+    </div>
+    <!-- Co-op squad: everyone else in the room, their health and whether they
+         are bleeding out. Hidden in solo and free-for-all. -->
+    <div id="team" class="hidden"></div>
+    <!-- Timed perks and poison, beside the health they act on. -->
+    <div id="effects"></div>
+
+    <div id="vitals">
+      <div id="gauntlet">
+        <div id="gems"></div>
+        <div id="snap-hint"></div>
+      </div>
+      <div id="hp-row">
+        <i class="hp-ico" aria-hidden="true"></i>
+        <div id="hp-num">100</div>
+        <div id="hp-max">/ 100</div>
+        <div id="hp-label">HEALTH</div>
+      </div>
+      <div id="hp-bar"><div id="hp-chip"></div><div id="hp-fill"></div><div id="hp-segs"></div></div>
     </div>
   </div>
 
-  <div id="weapons"></div>
-  <div id="ammo-box">
-    <div id="ammo-name">RIFLE</div>
-    <div id="ammo-num">30<small> / 120</small></div>
-    <div id="reload-hint"></div>
+  <!-- Top centre: what the round is doing. The boss bar hangs under it. -->
+  <div id="topbar">
+    <div id="wave-card">
+      <div id="wave-num">WAVE 1</div>
+      <div id="wave-sub">0 / 0 ELIMINATED</div>
+      <div id="wave-prog"><div id="wave-prog-fill"></div></div>
+    </div>
+    <div id="roomtag"><span id="roomtag-code"></span><span id="roomtag-players"></span></div>
+    <!-- Boss bar. Sits high and centred: during a boss wave it is the single
+         most important number on screen, and the core is what it is measuring. -->
+    <div id="bossbar" class="hidden">
+      <div id="boss-head"><span id="boss-tag">BOSS</span><span id="boss-name">ABOMINATION</span><span id="boss-pct">100%</span></div>
+      <div id="boss-track"><div id="boss-chip"></div><div id="boss-fill"></div><i class="boss-tick" style="--at:33.3%"></i><i class="boss-tick" style="--at:66.6%"></i></div>
+    </div>
   </div>
+  <!-- Right column: the kill feed at the top, the gun at the bottom. -->
+  <div id="hud-right" class="hud-col">
+    <div id="feed"></div>
+    <!-- Free-for-all scoreboard. Hidden outside FFA; the co-op HUD already says
+         everything a co-op player needs. -->
+    <div id="ffa" class="hidden">
+      <div id="ffa-head">FIRST TO <b id="ffa-target">20</b></div>
+      <div id="ffa-rows"></div>
+    </div>
+    <div id="weapons"></div>
+    <div id="ammo-box">
+      <div id="ammo-name">RIFLE</div>
+      <div id="ammo-num">30<small> / 120</small></div>
+      <div id="reload-bar"><div id="reload-fill"></div></div>
+      <div id="reload-hint"></div>
+    </div>
+  </div>
+
+  <div id="announce"></div>
+  <div id="travelhud"></div>
+  <div id="revive">
+    <div class="rv-ring"><div class="rv-core"></div></div>
+    <div class="rv-text">
+      <div class="rv-title" id="rv-title"></div>
+      <div class="rv-sub" id="rv-sub"></div>
+    </div>
+    <div class="rv-bar"><div class="rv-fill" id="rv-fill"></div></div>
+  </div>
+  <div id="prompt" role="status" aria-live="polite"></div>
+  <div id="fps" class="hidden"></div>
 </div>
 
 <!-- Touch controls. Stays hidden unless touch.js turns it on. The look zone is
@@ -406,18 +441,21 @@
 
   <!-- Shop. Lives outside #overlay so the world stays visible behind it and
        the break still feels like part of the round rather than a menu. -->
-  <div id="shop" class="hidden">
+  <div id="shop" class="hidden" role="dialog" aria-modal="true" aria-labelledby="shop-title">
     <div class="shop-panel">
       <div class="shop-head">
-        <div>
-          <div class="shop-title">ARMOURY</div>
+        <div class="shop-headline">
+          <div class="shop-title" id="shop-title">ARMOURY</div>
           <div class="shop-sub">UPGRADES APPLY TO <b id="shop-weapon">RIFLE</b></div>
         </div>
         <div class="shop-right">
-          <div class="shop-coinbox">COINS <b id="shop-coins">0</b></div>
+          <div class="shop-coinbox"><i class="coin-ico" aria-hidden="true"></i><b id="shop-coins">0</b><span>COINS</span></div>
+          <div id="shop-pot">SHARED POT</div>
           <div id="shop-timer">NEXT WAVE</div>
         </div>
+        <button class="shop-x" id="shop-x" type="button" aria-label="Close the armoury">&times;</button>
       </div>
+      <div id="shop-owned"></div>
       <div id="shop-items"></div>
       <button class="btn small" id="shop-close">BACK TO THE FIGHT  [B]</button>
     </div>

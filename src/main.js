@@ -66,7 +66,7 @@ import { placeMysteryBox, BOX_COST } from './entities/mysterybox.js';
 import { PotionEffects, POTION_BY_ID, randomPotion } from './entities/potion.js';
 import { KillStreak } from './combat/streak.js';
 import { createSky } from './render/sky.js';
-import { HUD } from './ui/hud.js';
+import { HUD, hitBearing } from './ui/hud.js';
 import { Shop, ITEM_BY_ID } from './ui/shop.js';
 import { DamageNumbers } from './ui/damagenumbers.js';
 import { Shake, TRAUMA } from './render/shake.js';
@@ -2454,7 +2454,7 @@ class Game {
 
     if (hitSomething) {
       this.stats.hits += 1;
-      this.hud.hitmarker(killedSomething);
+      this.hud.hitmarker(killedSomething, !!result.anyHeadshot);
       // The firearm report has already started in WeaponSystem._fire. Place the
       // flesh layer at the struck body and a few milliseconds later, so a hit
       // adds a spatial splatter instead of masking the gunshot transient.
@@ -2619,7 +2619,11 @@ class Game {
     this.weapons.punchPitch += 0.09;
     this.weapons.punchYaw += (Math.random() - 0.5) * 0.06;
 
-    if (playerDamage > 0) this.player.damage(playerDamage, 'explosion');
+    if (playerDamage > 0) {
+      this.player.damage(playerDamage, 'explosion');
+      this.hud.damageDirection(hitBearing(this.player.yaw,
+        x - this.player.pos.x, z - this.player.pos.z), playerDamage);
+    }
 
     let killed = false;
     const lifesteal = this.potions.mods.lifesteal;
@@ -3950,6 +3954,9 @@ class Game {
     // that frozen body made a successful launch turn into a surprise death.
     if (this.travel?.piloting) return;
     this.player.damage(ev.amount);
+    // The event carries the shove direction (attacker -> us), so the HUD can
+    // point an arc back at whoever did it.
+    this.hud.damageDirection(hitBearing(this.player.yaw, -ev.dx, -ev.dz), ev.amount);
     this.shake.add(TRAUMA.hurt * Math.min(1, ev.amount / 25));
     // Knockback is applied here rather than in the simulation so it acts on
     // the real player object, which is the one that actually moves.
@@ -4558,8 +4565,10 @@ class Game {
       health: boss.health,
       maxHealth: boss.maxHealth,
       enraged: boss.enraged,
+      miniboss: !!boss.type.miniboss,
     } : null);
-    this.hud.setAmmo(w, this.weapons.isReloading);
+    this.hud.setAmmo(w, this.weapons.isReloading, this.weapons.isReloading
+      ? 1 - this.weapons.reloadTimer / (this.weapons.reloadTotal || 1) : 0);
     this._refreshWeaponList();
     this.hud.setAds(this.weapons.adsT, this.weapons.adsSight, w.def.adsHoloColor ?? '');
 
@@ -4583,6 +4592,9 @@ class Game {
     } else {
       this.hud.setFFA(EMPTY_ROWS, 0);
     }
+    // Co-op squad panel: health and bleed-out state of everyone else.
+    this.hud.setTeam(this.isMultiplayer && !this.session?.isFFA
+      ? (this.session?.remotes ?? EMPTY_ROWS) : EMPTY_ROWS);
 
     this.hud.setStreak(this.streak);
     // Poison rides the same status column as the potion perks, so the player
