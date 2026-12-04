@@ -4280,13 +4280,12 @@ class Game {
 
     this._updateSunShadow();
 
-    // World through the post chain, then the viewmodel straight to the screen
-    // with a cleared depth buffer so the gun never intersects geometry.
+    // World through the post chain. The viewmodel is drawn inside it, over a
+    // cleared depth buffer so the gun never intersects geometry.
     this.portals.setFrameTime(frameDt);
     const portalCap = this.graphics?.preset.portalQuality ?? 2;
     if (this.portals.viewQuality > portalCap) this.portals.viewQuality = portalCap;
     this.portals.renderViews(this.renderer, this.scene, this.camera);
-    // The viewmodel is drawn inside the chain now (postfx.js ViewModelPass).
     this.viewModelPass.enabled = true;
     this.composer.render(frameDt);
   }
