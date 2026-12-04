@@ -2536,6 +2536,12 @@ class Game {
     this.ui.dead.restart.hidden = coop;
     this.ui.dead.menu.textContent = coop ? 'LEAVE ROOM' : 'MAIN MENU';
     this.ui.dead.menu.toggleAttribute('data-autofocus', coop);
+    // A co-op room keeps simulating while this player is paused, so a bleed-out
+    // can land on the pause screen: the results replace it.
+    this._confirmQuit(false);
+    for (const id of ['panel-pause', 'panel-settings', 'panel-howto']) {
+      document.getElementById(id)?.classList.add('hidden');
+    }
     this.ui.overlay.classList.remove('hidden');
     this.ui.panelDead.classList.remove('hidden');
     this.hud.announce('', 0);
