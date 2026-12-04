@@ -1,14 +1,51 @@
-// Controls screen: rebind any key, see every control in one place.
+// SETTINGS screen: tabs for gameplay, graphics, audio, controls (rebinding)
+// and accessibility. Every value lives in src/ui/gamesettings.js; this file
+// only draws controls for them and writes through setSetting, which stores the
+// value and broadcasts `uu:settings` for whoever applies it.
 //
-// The menu links here on demand so the full binding map stays useful without
-// taking over the game's front screen.
+// Reachable from the main menu and from pause, and it returns to whichever one
+// opened it.
 
 import {
   ACTIONS, key, keyLabel, setBinding, resetBindings, onBindingsChanged,
   isReserved, actionFor, mouseCode,
 } from '../engine/bindings.js';
+import { SETTINGS, getSetting, setSetting, onSettingChange } from './gamesettings.js';
 
 const $ = (id) => document.getElementById(id);
+
+/** Tabs, in order, and what each one holds. */
+export const SETTINGS_TABS = [
+  { id: 'gameplay', label: 'GAMEPLAY' },
+  { id: 'graphics', label: 'GRAPHICS' },
+  { id: 'audio', label: 'AUDIO' },
+  { id: 'controls', label: 'CONTROLS' },
+  { id: 'accessibility', label: 'ACCESSIBILITY' },
+];
+
+/** The rows of each value tab. The controls tab is the rebinding list. */
+const ROWS = {
+  gameplay: [
+    { key: 'uu.sensitivity', label: 'LOOK SENSITIVITY', hint: 'Mouse and touch aiming speed.', fmt: (v) => `${v.toFixed(2)}x` },
+    { key: 'uu.fov', label: 'FIELD OF VIEW', hint: 'Wider shows more; narrower looks closer.', fmt: (v) => `${Math.round(v)}°` },
+    { key: 'uu.hudScale', label: 'HUD SCALE', hint: 'Size of the in-game display.', fmt: (v) => `${Math.round(v * 100)}%` },
+    { key: 'uu.showFps', label: 'SHOW FPS', hint: 'Frame-rate counter in the corner of the HUD.' },
+  ],
+  graphics: [
+    { key: 'uu.graphics', label: 'QUALITY PRESET', hint: 'Auto picks a preset for this device. Lower presets run faster on laptops and phones.',
+      names: { auto: 'AUTO', low: 'LOW', medium: 'MEDIUM', high: 'HIGH', ultra: 'ULTRA' } },
+  ],
+  audio: [
+    { key: 'uu.volume.master', label: 'MASTER VOLUME', hint: 'Everything.', fmt: pct },
+    { key: 'uu.volume.music', label: 'MUSIC', hint: 'The soundtrack.', fmt: pct },
+    { key: 'uu.volume.sfx', label: 'EFFECTS', hint: 'Weapons, zombies, the world.', fmt: pct },
+  ],
+  accessibility: [
+    { key: 'uu.reducedMotion', label: 'REDUCED MOTION', hint: 'Less camera shake and fewer menu animations.' },
+  ],
+};
+
+function pct(v) { return `${Math.round(v * 100)}%`; }
 
 /**
  * Controls the game owns but does not let you move, listed anyway.
@@ -32,6 +69,12 @@ export class Settings {
     this.note = $('bind-note');
     this.returnTo = 'panel-menu';
     this.listening = null;        // action id currently awaiting a key
+
+    this.tab = 'gameplay';
+    this._buildTabs();
+    this._buildRows();
+    // Another screen (or another tab) changing a value repaints it here.
+    onSettingChange((k, v) => this._paint(k, v));
 
     $('btn-binds-back').addEventListener('click', () => this.close());
     $('btn-binds-reset').addEventListener('click', () => {
@@ -70,13 +113,164 @@ export class Settings {
 
   get isOpen() { return !this.panel.classList.contains('hidden'); }
 
-  open(returnTo = 'panel-menu') {
+  open(returnTo = 'panel-menu', tab = null) {
     this.returnTo = returnTo;
     this._say('');
     this._build();
+    if (tab) this.showTab(tab);
+    for (const k of Object.keys(SETTINGS)) this._paint(k, getSetting(k));
     $(returnTo)?.classList.add('hidden');
     this.panel.classList.remove('hidden');
   }
+
+  // ------------------------------------------------------------------ tabs
+
+  showTab(id) {
+    if (!SETTINGS_TABS.some((t) => t.id === id)) return;
+    if (this.tab === 'controls' && id !== 'controls') this._stopListening();
+    this.tab = id;
+    for (const [tid, b] of this.tabButtons) {
+      const on = tid === id;
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      $(`pane-${tid}`)?.classList.toggle('on', on);
+    }
+  }
+
+  _buildTabs() {
+    const bar = $('settings-tabs');
+    this.tabButtons = new Map();
+    if (!bar) return;
+    bar.textContent = '';
+    for (const t of SETTINGS_TABS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tab';
+      b.id = `tab-${t.id}`;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', `pane-${t.id}`);
+      b.textContent = t.label;
+      b.addEventListener('click', () => this.showTab(t.id));
+      // Arrow keys walk the tabs, as a tablist should.
+      b.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        e.preventDefault();
+        const i = SETTINGS_TABS.findIndex((x) => x.id === this.tab);
+        const n = SETTINGS_TABS.length;
+        const next = SETTINGS_TABS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n].id;
+        this.showTab(next);
+        this.tabButtons.get(next)?.focus();
+      });
+      $(`pane-${t.id}`)?.setAttribute('aria-labelledby', b.id);
+      bar.appendChild(b);
+      this.tabButtons.set(t.id, b);
+    }
+    this.showTab(this.tab ?? 'gameplay');
+  }
+
+  // ---------------------------------------------------------- value rows
+
+  _buildRows() {
+    this.paints = new Map();
+    for (const [tab, rows] of Object.entries(ROWS)) {
+      const pane = $(`pane-${tab}`);
+      if (!pane) continue;
+      pane.textContent = '';
+      for (const row of rows) pane.appendChild(this._row(row));
+    }
+  }
+
+  _row(row) {
+    const spec = SETTINGS[row.key];
+    const el = document.createElement('div');
+    el.className = 'set-row';
+    const id = `set-${row.key.replace(/\W+/g, '-')}`;
+
+    const label = document.createElement('label');
+    label.className = 'set-label';
+    label.htmlFor = id;
+    const b = document.createElement('b');
+    b.textContent = row.label;
+    const small = document.createElement('small');
+    small.textContent = row.hint ?? '';
+    label.append(b, small);
+
+    const ctl = document.createElement('div');
+    ctl.className = 'set-ctl';
+
+    if (spec.kind === 'number') {
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.className = 'range';
+      input.id = id;
+      input.min = spec.min; input.max = spec.max; input.step = spec.step;
+      const out = document.createElement('output');
+      out.className = 'set-val';
+      out.htmlFor = id;
+      input.addEventListener('input', () => setSetting(row.key, input.value));
+      ctl.append(input, out);
+      this.paints.set(row.key, (v) => {
+        input.value = v;
+        const f = ((v - spec.min) / (spec.max - spec.min)) * 100;
+        input.style.setProperty('--fill', `${f}%`);
+        out.textContent = row.fmt ? row.fmt(v) : String(v);
+        input.setAttribute('aria-valuetext', out.textContent);
+      });
+    } else if (spec.kind === 'switch') {
+      const wrap = document.createElement('label');
+      wrap.className = 'toggle';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.id = id;
+      input.setAttribute('role', 'switch');
+      const track = document.createElement('span');
+      track.className = 'toggle-track';
+      track.setAttribute('aria-hidden', 'true');
+      wrap.append(input, track);
+      input.addEventListener('change', () => setSetting(row.key, input.checked ? '1' : '0'));
+      ctl.append(wrap);
+      this.paints.set(row.key, (v) => { input.checked = v === '1'; });
+    } else {
+      const seg = document.createElement('div');
+      seg.className = 'seg';
+      seg.id = id;
+      seg.setAttribute('role', 'radiogroup');
+      seg.setAttribute('aria-label', row.label);
+      const buttons = spec.values.map((value) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('role', 'radio');
+        btn.dataset.value = value;
+        btn.textContent = row.names?.[value] ?? value.toUpperCase();
+        btn.addEventListener('click', () => setSetting(row.key, value));
+        btn.addEventListener('keydown', (e) => {
+          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+          e.preventDefault();
+          const i = spec.values.indexOf(getSetting(row.key));
+          const n = spec.values.length;
+          const next = spec.values[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n];
+          setSetting(row.key, next);
+          buttons[spec.values.indexOf(next)].focus();
+        });
+        seg.appendChild(btn);
+        return btn;
+      });
+      label.htmlFor = '';
+      ctl.append(seg);
+      this.paints.set(row.key, (v) => {
+        for (const btn of buttons) {
+          const on = btn.dataset.value === v;
+          btn.setAttribute('aria-checked', String(on));
+          btn.tabIndex = on ? 0 : -1;
+        }
+      });
+    }
+
+    el.append(label, ctl);
+    return el;
+  }
+
+  _paint(k, v) { this.paints?.get(k)?.(v); }
 
   close() {
     this._stopListening();
