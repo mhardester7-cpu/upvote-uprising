@@ -1260,3 +1260,16 @@ html.hud-rm #shop *, html.hud-rm #shop *::before, html.hud-rm #shop *::after {
 /* With animation off the pops would never fade, so they are simply not shown. */
 html.hud-rm .econ-pop { display: none; }
 @media (prefers-reduced-motion: reduce) { .econ-pop { display: none; } }
+
+/* A narrow window on a mouse-and-keyboard browser (a desktop window dragged
+   thin, or a phone browser that reports no touch) gets the desktop layout, so
+   shrink every cluster to keep the corners from colliding. Touch devices use
+   the layout in touch.css instead. */
+@media (max-width: 720px) {
+  body:not(.touch) #hud { --hs: calc(var(--hud-scale, 1) * .78); }
+  body:not(.touch) #feed { max-width: 46vw; }
+}
+@media (max-width: 480px) {
+  body:not(.touch) #hud { --hs: calc(var(--hud-scale, 1) * .6); }
+  body:not(.touch) #feed { max-width: 30vw; }
+}
