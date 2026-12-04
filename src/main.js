@@ -91,6 +91,12 @@ import { previewFinish } from './ui/skinpreview.js';
 import { AccountUI } from './ui/account.js';
 import { LegalGate } from './ui/legal.js';
 import { readPreference, writePreference } from './ui/preferences.js';
+import { applySettingsTo } from './ui/gamesettings.js';
+import { initScreens, wireCopyButtons } from './ui/screens.js';
+import { HowToPlay } from './ui/onboarding.js';
+import { LoadingScreen } from './ui/loading.js';
+import { checkRoomCode, cleanRoomCode } from './ui/roomcode.js';
+import { renderResults, renderPauseStats, renderParty } from './ui/results.js';
 import { InterplanetaryTravel } from './game/interplanetary.js';
 import { PortalSystem } from './game/portals.js';
 
@@ -304,6 +310,7 @@ class Game {
     };
     this.stats = { shots: 0, hits: 0, headshots: 0, kills: 0, damage: 0, bosses: 0 };
     this.deathCause = '';
+    this._lastHitBy = '';
     this.bossId = null;
     this.lastEarned = 0;
     this._secretOpened = false;
@@ -809,7 +816,23 @@ class Game {
       loadText: document.getElementById('loading'),
       pauseStats: document.getElementById('pause-stats'),
       deadStats: document.getElementById('dead-stats'),
+      pauseRoom: document.getElementById('pause-room'),
+      pauseCode: document.getElementById('pause-code'),
+      pauseParty: document.getElementById('pause-party'),
     };
+    this.ui.dead = {
+      kicker: document.getElementById('dead-kicker'),
+      title: document.getElementById('dead-title'),
+      cause: document.getElementById('dead-cause'),
+      best: document.getElementById('dead-best'),
+      stats: this.ui.deadStats,
+      partyWrap: document.getElementById('dead-party-wrap'),
+      party: document.getElementById('dead-party'),
+      restart: document.getElementById('btn-restart'),
+      menu: document.getElementById('btn-dead-menu'),
+    };
+    // Stage names, a real percentage and rotating tips while the world builds.
+    this.loadScreen = new LoadingScreen();
 
     this.ui.mpName = document.getElementById('mp-name');
     this.ui.mpCode = document.getElementById('mp-code');
@@ -820,20 +843,53 @@ class Game {
     this.ui.liveCount = document.getElementById('livecount');
     this.ui.playCount = document.getElementById('playcount');
     this.ui.liveStats = document.getElementById('live-stats');
+    this.ui.panelCoop = document.getElementById('panel-coop');
+    this.ui.panelLoadout = document.getElementById('panel-loadout');
+    this.ui.panelCredits = document.getElementById('panel-credits');
+    this.ui.menuToast = document.getElementById('menu-toast');
+    // Remember which menu entry opened a sub-screen, so BACK returns focus there.
+    this.ui.panelMenu.addEventListener('click', (e) => {
+      const entry = e.target.closest?.('.menu-actions button');
+      if (entry) this._lastMenuEntry = entry;
+    });
+
+    // Every overlay screen: focus lands on its primary control when it appears,
+    // and Escape is BACK. Pause claims Escape as RESUME (see _pauseEscape).
+    initScreens(this.ui.overlay, {
+      isActive: () => this.state !== STATE.PLAYING && this.state !== STATE.LOADING,
+      onEscape: (panel, e) => this._overlayEscape(panel, e),
+    });
+    wireCopyButtons(this.ui.overlay);
 
     // Click-through acceptance is versioned and stored locally. The legal
     // pages remain available before acceptance; only play, rooms and accounts
-    // are gated.
+    // are gated -- each of those asks the gate first, and an unticked box
+    // explains itself in place instead of the buttons looking disabled.
     this.legal = new LegalGate(
       document.getElementById('legal-consent'),
       document.getElementById('legal-note'),
-      ['btn-play', 'btn-host', 'btn-join']
-        .map((id) => document.getElementById(id)),
+      document.getElementById('consent-card'),
     );
+    const consented = () => {
+      if (this.legal.accepted) return true;
+      // The checkbox lives on the main menu, so go there to show it.
+      if (this.ui.panelMenu.classList.contains('hidden')) this._showMenuPanel('menu');
+      return this.legal.require();
+    };
 
     // Check in with the server so solo players are counted at all, and use the
     // reply to show everyone how many others are in the game right now.
     this.presence = new Presence((live) => this._showLiveCount(live)).start();
+
+    // Player settings: sensitivity, FOV, volumes and reduced motion apply
+    // here; graphics, HUD scale and the FPS counter listen for uu:settings.
+    applySettingsTo(this);
+
+    // How to play: shown once before the first run, then on request.
+    this.howTo = new HowToPlay();
+    this.howTo.onClose = (returnTo) => {
+      if (returnTo === 'panel-menu') this._setPatchnotesVisible?.(!this._patchnotesDismissed);
+    };
 
     // Entering a game is the one reliable user gesture before play starts, and
     // fullscreen -- like pointer lock -- can only be taken inside one. Asking
@@ -841,16 +897,30 @@ class Game {
     // rather than the player hunting for a button mid-fight. Fire-and-forget:
     // the request is allowed to fail, and enterFullscreen swallows that.
     const goBig = () => { if (this.touchMode) enterFullscreen(); };
+    const firstRun = (then, from) => {
+      this._setPatchnotesVisible?.(false);
+      this.howTo.gate(then, from);
+    };
 
     document.getElementById('btn-play').addEventListener('click', () => {
-      goBig();
-      try { this.startGame(); }
-      catch (error) { this._launchFailed(error); }
+      if (!consented()) return;
+      firstRun(() => {
+        goBig();
+        try { this.startGame(); }
+        catch (error) { this._launchFailed(error); }
+      }, 'panel-menu');
+    });
+    document.getElementById('btn-coop').addEventListener('click', () => {
+      if (!consented()) return;
+      this._showMenuPanel('coop');
     });
     document.getElementById('btn-host').addEventListener('click', () => {
-      goBig();
-      this.startCoop('', 'coop', this._visibility())
-        .catch((error) => this._launchFailed(error));
+      if (!consented()) return;
+      firstRun(() => {
+        goBig();
+        this.startCoop('', 'coop', this._visibility())
+          .catch((error) => this._launchFailed(error));
+      }, 'panel-coop');
     });
     // Public or code-only is remembered, because it is a standing preference
     // about how someone plays rather than a per-game decision. A new browser
@@ -860,10 +930,26 @@ class Game {
       writePreference('bs.public', this.ui.mpPublic.checked ? '1' : '0');
     });
     document.getElementById('btn-join').addEventListener('click', () => {
-      const code = this.ui.mpCode.value.trim();
-      if (!code) { this._mpStatus('Enter a code, or host a new game.', 'err'); return; }
-      goBig();
-      this.startCoop(code).catch((error) => this._launchFailed(error));
+      const check = checkRoomCode(this.ui.mpCode.value);
+      this.ui.mpCode.classList.toggle('invalid', !check.ok);
+      if (!check.ok) {
+        this._mpStatus(check.message, 'err');
+        this.ui.mpCode.focus();
+        return;
+      }
+      if (!consented()) return;
+      firstRun(() => {
+        goBig();
+        this.startCoop(check.code).catch((error) => this._launchFailed(error));
+      }, 'panel-coop');
+    });
+    // Codes are typed in capitals from a fixed alphabet; fold case and drop
+    // anything that could never be part of one while the player types.
+    this.ui.mpCode.addEventListener('input', () => {
+      const clean = cleanRoomCode(this.ui.mpCode.value);
+      if (clean !== this.ui.mpCode.value) this.ui.mpCode.value = clean;
+      this.ui.mpCode.classList.remove('invalid');
+      if (this.ui.mpStatus.classList.contains('err')) this._mpStatus('');
     });
     // Enter in the code box joins, which is what anyone typing a code expects.
     this.ui.mpCode.addEventListener('keydown', (e) => {
@@ -876,37 +962,26 @@ class Game {
       writePreference('bs.name', this.ui.mpName.value.trim());
     });
 
-    // Loadout picker. Built from the table rather than typed into the markup,
-    // so adding a set is a one-line change in loadouts.js and never a menu that
-    // offers a kit the game cannot grant.
+    // Loadout picker: one card per set, built from the table rather than typed
+    // into the markup, so adding a set is a one-line change in loadouts.js and
+    // never a menu that offers a kit the game cannot grant.
     this.ui.mpLoadout = document.getElementById('mp-loadout');
     this.ui.mpLoadoutHint = document.getElementById('mp-loadout-hint');
-    if (this.ui.mpLoadout) {
-      for (const l of LOADOUTS) {
-        const opt = document.createElement('option');
-        opt.value = l.id;
-        opt.textContent = l.name;
-        this.ui.mpLoadout.appendChild(opt);
-      }
-      const describe = () => {
-        const l = loadoutById(this.ui.mpLoadout.value);
-        if (this.ui.mpLoadoutHint) this.ui.mpLoadoutHint.textContent = l.blurb;
-      };
-      this.ui.mpLoadout.value = this.loadoutId;
-      describe();
-      this.ui.mpLoadout.addEventListener('change', () => {
-        writePreference('bs.loadout', this.ui.mpLoadout.value);
-        describe();
-      });
-    }
-    document.getElementById('btn-resume').addEventListener('click', () => this.resume());
-    // The only way out of a run that is not dying or closing the tab. Pause had
-    // RESUME and CONTROLS and nothing else, so a player who wanted to leave a
-    // match -- or switch from co-op to a free-for-all -- was stuck in it.
-    document.getElementById('btn-quit').addEventListener('click', () => this._toMenu());
+    this.ui.navLoadout = document.getElementById('nav-loadout-name');
+    this._buildLoadoutCards();
+    document.getElementById('btn-loadout')
+      .addEventListener('click', () => this._showMenuPanel('loadout'));
 
-    // Controls screen. Reachable from the menu and from pause, and it returns to
-    // whichever one opened it.
+    document.getElementById('btn-resume').addEventListener('click', () => this.resume());
+    // The only way out of a run that is not dying or closing the tab. Asks
+    // first: a mis-click here used to throw a whole run away.
+    document.getElementById('btn-quit').addEventListener('click', () => this._confirmQuit(true));
+    document.getElementById('btn-quit-cancel').addEventListener('click', () => this._confirmQuit(false));
+    document.getElementById('btn-quit-confirm').addEventListener('click', () => this._toMenu());
+    document.getElementById('btn-dead-menu').addEventListener('click', () => this._toMenu());
+
+    // Settings screen. Reachable from the menu and from pause, and it returns
+    // to whichever one opened it.
     this.settings = new Settings((returnTo) => {
       if (returnTo === 'panel-menu') {
         this._setPatchnotesVisible?.(!this._patchnotesDismissed);
@@ -919,26 +994,21 @@ class Game {
       });
     document.getElementById('btn-settings-pause')
       .addEventListener('click', () => this.settings.open('panel-pause'));
+    document.getElementById('btn-howto')
+      .addEventListener('click', () => {
+        this._setPatchnotesVisible?.(false);
+        this.howTo.open('panel-menu');
+      });
+    document.getElementById('btn-howto-pause')
+      .addEventListener('click', () => this.howTo.open('panel-pause'));
     document.getElementById('btn-restart').addEventListener('click', () => this.startGame());
 
-    // Art credits. Same show/hide contract as the controls panel: hide the menu,
-    // show this, and BACK puts the menu back. initCredits leaves the button
-    // hidden when no downloaded art is installed, so a procedural build has no
-    // dead entry in its menu.
+    // Art credits. initCredits leaves the button hidden when no downloaded art
+    // is installed, so a procedural build has no dead entry in its menu.
     const creditsBtn = document.getElementById('btn-credits');
-    const creditsPanel = document.getElementById('panel-credits');
     initCredits(creditsBtn, document.getElementById('credits-body'))
       .then((n) => { if (n) console.log(`[assets] ${n} credited third-party assets`); });
-    creditsBtn.addEventListener('click', () => {
-      this._setPatchnotesVisible?.(false);
-      document.getElementById('panel-menu').classList.add('hidden');
-      creditsPanel.classList.remove('hidden');
-    });
-    document.getElementById('btn-credits-back').addEventListener('click', () => {
-      creditsPanel.classList.add('hidden');
-      document.getElementById('panel-menu').classList.remove('hidden');
-      this._setPatchnotesVisible?.(!this._patchnotesDismissed);
-    });
+    creditsBtn.addEventListener('click', () => this._showMenuPanel('credits'));
 
     // The release card accompanies the menu without replacing it. Dismissal is
     // remembered for this page session so it does not keep returning while a
@@ -951,7 +1021,7 @@ class Game {
     const closePatchnotes = () => {
       this._patchnotesDismissed = true;
       this._setPatchnotesVisible(false);
-      document.getElementById('btn-settings').focus();
+      document.getElementById('btn-play').focus();
     };
     document.getElementById('btn-patchnotes-close').addEventListener('click', closePatchnotes);
     window.addEventListener('keydown', (event) => {
@@ -960,18 +1030,19 @@ class Game {
       closePatchnotes();
     });
 
-    // The menu, the shop and the account panel are three views of one screen;
-    // only ever one is up, and BACK always returns to the menu.
+    // The menu and its sub-screens (co-op, loadout, shop, account, credits)
+    // are views of one screen; only ever one is up, and BACK returns to the menu.
     document.getElementById('btn-shop')
       .addEventListener('click', () => this._showMenuPanel('shop'));
     if (ACCOUNTS_ENABLED) {
       document.getElementById('btn-account')
         .addEventListener('click', () => this._showMenuPanel('auth'));
     }
-    document.getElementById('btn-shop-back')
-      .addEventListener('click', () => this._showMenuPanel('menu'));
-    document.getElementById('btn-auth-back')
-      .addEventListener('click', () => this._showMenuPanel('menu'));
+    for (const id of ['btn-shop-back', 'btn-auth-back', 'btn-coop-back',
+      'btn-loadout-back', 'btn-credits-back']) {
+      document.getElementById(id)
+        .addEventListener('click', () => this._showMenuPanel('menu'));
+    }
 
     // The on-screen stick and buttons, which synthesise the same keys and mouse
     // buttons the desktop path uses. Built only on a touch device, so the
@@ -998,13 +1069,123 @@ class Game {
     };
   }
 
+  /** The menu-screen panels, by name. */
+  _menuPanels() {
+    return {
+      menu: this.ui.panelMenu,
+      shop: this.ui.panelShop,
+      auth: this.ui.panelAuth,
+      coop: this.ui.panelCoop,
+      loadout: this.ui.panelLoadout,
+      credits: this.ui.panelCredits,
+    };
+  }
+
   /** Swap which of the menu-screen panels is visible. */
   _showMenuPanel(name) {
-    this.ui.panelMenu.classList.toggle('hidden', name !== 'menu');
-    this.ui.panelShop.classList.toggle('hidden', name !== 'shop');
-    this.ui.panelAuth.classList.toggle('hidden', name !== 'auth');
+    for (const [key, panel] of Object.entries(this._menuPanels())) {
+      panel?.classList.toggle('hidden', name !== key);
+    }
     this._setPatchnotesVisible?.(name === 'menu' && !this._patchnotesDismissed);
     if (name !== 'menu') this.accountUI?.refresh();
+    if (name === 'coop') this.refreshRooms();
+    // Returning to the menu puts focus back on the entry that was used.
+    if (name === 'menu' && this._lastMenuEntry) {
+      requestAnimationFrame(() => this._lastMenuEntry?.focus({ preventScroll: true }));
+    }
+  }
+
+  /**
+   * Escape on an overlay screen. Pause resumes (or cancels the quit prompt);
+   * every other screen presses its BACK button, which screens.js does.
+   */
+  _overlayEscape(panel) {
+    if (panel !== this.ui.panelPause) return false;
+    if (!document.getElementById('quit-confirm').classList.contains('hidden')) {
+      this._confirmQuit(false);
+      return true;
+    }
+    // The Escape that released the pointer lock can arrive here as well;
+    // ignore anything in the first moments after pausing.
+    if (performance.now() - (this._pausedAt || 0) < 400) return true;
+    this.resume();
+    return true;
+  }
+
+  /** Show or hide the quit confirmation in the pause screen. */
+  _confirmQuit(show) {
+    const box = document.getElementById('quit-confirm');
+    const actions = document.getElementById('pause-actions');
+    box.classList.toggle('hidden', !show);
+    actions.classList.toggle('hidden', show);
+    const copy = document.getElementById('quit-copy');
+    if (copy) {
+      copy.textContent = this.isMultiplayer
+        ? 'You leave the room. Your party carries on without you.'
+        : 'This run ends here. Score and credits are only banked when a run ends in death.';
+    }
+    requestAnimationFrame(() => document.getElementById(
+      show ? 'btn-quit-cancel' : 'btn-quit').focus({ preventScroll: true }));
+  }
+
+  /** The loadout cards: a radio group, persisted under bs.loadout. */
+  _buildLoadoutCards() {
+    const box = this.ui.mpLoadout;
+    if (!box) return;
+    box.textContent = '';
+    const cards = new Map();
+    const select = (id, focus = false) => {
+      writePreference('bs.loadout', id);
+      paint();
+      if (focus) cards.get(id)?.focus();
+    };
+    const paint = () => {
+      const current = loadoutById(this.loadoutId);
+      for (const [id, card] of cards) {
+        const on = id === current.id;
+        card.setAttribute('aria-checked', String(on));
+        card.tabIndex = on ? 0 : -1;
+      }
+      if (this.ui.mpLoadoutHint) this.ui.mpLoadoutHint.textContent = '';
+      if (this.ui.navLoadout) this.ui.navLoadout.textContent = current.name;
+    };
+    const weaponName = (id) => WEAPONS.find((w) => w.id === id)?.name ?? id.toUpperCase();
+    for (const l of LOADOUTS) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'loadout-card';
+      card.setAttribute('role', 'radio');
+      card.dataset.loadout = l.id;
+      const name = document.createElement('span');
+      name.className = 'lo-name';
+      name.textContent = l.name;
+      const kit = document.createElement('span');
+      kit.className = 'lo-kit';
+      for (const w of loadoutWeapons(l.id)) {
+        const tag = document.createElement('span');
+        tag.textContent = weaponName(w);
+        kit.appendChild(tag);
+      }
+      const blurb = document.createElement('span');
+      blurb.className = 'lo-blurb';
+      blurb.textContent = l.blurb;
+      const badge = document.createElement('span');
+      badge.className = 'lo-badge';
+      badge.textContent = 'SELECTED';
+      card.append(badge, name, kit, blurb);
+      card.addEventListener('click', () => select(l.id));
+      // Arrow keys move the selection, as in any radio group.
+      card.addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const i = LOADOUTS.findIndex((x) => x.id === l.id);
+        select(LOADOUTS[(i + step + LOADOUTS.length) % LOADOUTS.length].id, true);
+      });
+      box.appendChild(card);
+      cards.set(l.id, card);
+    }
+    paint();
   }
 
   _bindWeaponEvents() {
@@ -1049,7 +1230,9 @@ class Game {
       this.hud.damageFlash(amount);
     };
     this.player.onDeath = (source) => {
-      this.deathCause = source === 'inevitable-snail' ? 'THE INEVITABLE SNAIL' : '';
+      this.deathCause = source === 'inevitable-snail' ? 'THE INEVITABLE SNAIL'
+        : source === 'explosion' ? 'AN EXPLOSION'
+          : source === 'poison' ? 'POISON' : '';
       // Solo, zero health is simply the end. In co-op it is a bleed-out, and
       // the simulation is the thing that decides how that resolves.
       if (this.isMultiplayer && source !== 'inevitable-snail') this.session.reportDown();
@@ -1069,10 +1252,7 @@ class Game {
   // -------------------------------------------------------------- world load
 
   async load() {
-    const setProgress = (p, label) => {
-      this.ui.loadFill.style.width = Math.round(p * 100) + '%';
-      if (label) this.ui.loadText.textContent = label;
-    };
+    const setProgress = (p, label) => this.loadScreen.progress(p, label);
 
     // A hidden tab throttles requestAnimationFrame to about 1Hz, which would
     // stretch a 300ms load into half a minute. When there is nothing to paint,
@@ -1173,6 +1353,7 @@ class Game {
     setProgress(1, 'READY');
 
     this.state = STATE.MENU;
+    this.loadScreen.done();
     this.ui.panelLoad.classList.add('hidden');
     this.ui.overlay.classList.remove('asset-loading');
     this._showMenuPanel('menu');
@@ -1196,8 +1377,15 @@ class Game {
     this.audio.stopMusic();
     this.input.exitLock();
     this.ui.overlay.classList.remove('hidden');
-    this.ui.panelMenu.classList.remove('hidden');
     this._mpStatus(`Could not start: ${error?.message || error || 'unknown browser error'}`, 'err');
+    const message = this.ui.mpStatus.textContent;
+    // Solo fails on the menu, co-op on its own screen: say so on whichever
+    // one the player is looking at.
+    if (this.ui.panelCoop.classList.contains('hidden')) {
+      this._showMenuPanel('menu');
+      this.ui.menuToast.textContent = message;
+      this.ui.menuToast.hidden = false;
+    }
     console.error('[upvote-uprising] match startup failed:', error);
   }
 
@@ -1273,7 +1461,7 @@ class Game {
     count.textContent = `${r.players}/${r.max}`;
 
     b.append(mode, who, state, count);
-    if (!r.full) b.addEventListener('click', () => this.startCoop(r.code));
+    if (!r.full) b.addEventListener('click', () => this._joinListed(r.code));
     return b;
   }
 
@@ -1300,6 +1488,20 @@ class Game {
     if (this.ui.liveStats) {
       this.ui.liveStats.hidden = !el.textContent && !this.ui.playCount?.textContent;
     }
+  }
+
+  /** Join a room picked from the public list, through the same gates as JOIN. */
+  _joinListed(code) {
+    if (!this.legal.accepted) {
+      this._showMenuPanel('menu');
+      this.legal.require();
+      return;
+    }
+    this._setPatchnotesVisible?.(false);
+    this.howTo.gate(() => {
+      if (this.touchMode) enterFullscreen();
+      this.startCoop(code).catch((error) => this._launchFailed(error));
+    }, 'panel-coop');
   }
 
   /** Whether a game hosted right now would be listed for everyone. */
@@ -1344,6 +1546,11 @@ class Game {
     };
 
     this._mpStatus(`Joined room ${net.room}. Building the world...`, 'ok');
+    // A host gets the code big, with a copy button, while the world builds.
+    if (!code) {
+      document.getElementById('coop-code').textContent = net.room;
+      document.getElementById('coop-hosted').classList.remove('hidden');
+    }
     await this._rebuildWorld(net.seed, net.mode);
 
     this.net = net;
@@ -1995,6 +2202,9 @@ class Game {
     this._showMenuPanel('menu');
     this.ui.panelPause.classList.add('hidden');
     this.ui.panelDead.classList.add('hidden');
+    this._confirmQuit(false);
+    document.getElementById('coop-hosted').classList.add('hidden');
+    this._mpStatus('');
     this.refreshRooms();
   }
 
@@ -2227,6 +2437,10 @@ class Game {
     this.ui.panelPause.classList.add('hidden');
     this.ui.panelShop.classList.add('hidden');
     this.ui.panelAuth.classList.add('hidden');
+    for (const id of ['panel-coop', 'panel-loadout', 'panel-credits', 'panel-howto', 'panel-settings']) {
+      document.getElementById(id)?.classList.add('hidden');
+    }
+    this.ui.menuToast.hidden = true;
     // RELEASE 0.0.0 belongs only to the website's initial menu. Mark it spent
     // when a run begins so revealing the overlay for pause or quit cannot
     // surface it over gameplay.
@@ -2248,7 +2462,16 @@ class Game {
     this.audio.stopDrummer();
     this.input.exitLock();
     this._setPatchnotesVisible(false);
-    this.ui.pauseStats.innerHTML = this._statsHTML();
+    this._pausedAt = performance.now();
+    this._confirmQuit(false);
+    renderPauseStats(this.ui.pauseStats, { score: this.score, wave: this.wave, stats: this.stats });
+    // Co-op: the code to read out and who is in the room.
+    const room = this.isMultiplayer ? this.net?.room : null;
+    this.ui.pauseRoom.classList.toggle('hidden', !room);
+    if (room) {
+      this.ui.pauseCode.textContent = room;
+      renderParty(this.ui.pauseParty, this._partyMembers());
+    }
     this.ui.overlay.classList.remove('hidden');
     this.ui.panelPause.classList.remove('hidden');
   }
@@ -2274,6 +2497,7 @@ class Game {
     this.audio.stopFlamethrower();
     this.audio.stopDrummer();
 
+    const seconds = (performance.now() - (this.runStarted || performance.now())) / 1000;
     const beat = this.progress.recordRun({
       score: this.score,
       wave: this.wave,
@@ -2293,7 +2517,25 @@ class Game {
     }) ?? 0;
     this.accountUI?.refresh();
 
-    this.ui.deadStats.innerHTML = this._statsHTML() + this._recordHTML();
+    const coop = this.isMultiplayer;
+    renderResults(this.ui.dead, {
+      coop,
+      cause: this.deathCause || this._lastHitBy || '',
+      score: this.score,
+      wave: this.wave,
+      stats: this.stats,
+      seconds,
+      earned: this.lastEarned,
+      beatScore: beat.score,
+      bestScore: this.progress.data.bestScore,
+      bestWave: this.progress.data.bestWave,
+      party: coop ? this._partyMembers() : [],
+    });
+    // A co-op death is a wait for the next wave, not the end of the run:
+    // there is nothing to play again, only the room to leave.
+    this.ui.dead.restart.hidden = coop;
+    this.ui.dead.menu.textContent = coop ? 'LEAVE ROOM' : 'MAIN MENU';
+    this.ui.dead.menu.toggleAttribute('data-autofocus', coop);
     this.ui.overlay.classList.remove('hidden');
     this.ui.panelDead.classList.remove('hidden');
     this.hud.announce('', 0);
@@ -2305,29 +2547,20 @@ class Game {
     this.hud.setBoss(null);
   }
 
-  /** The lifetime record, appended under a run summary. */
-  _recordHTML() {
-    const html = this.progress.summaryHTML();
-    return html ? `<hr class="statrule">${html}` : '';
-  }
-
-  _statsHTML() {
-    const acc = this.stats.shots > 0 ? (this.stats.hits / this.stats.shots * 100) : 0;
-    // Only the death summary has earnings to report; the pause screen is the
-    // same stats mid-run, when nothing has been banked yet.
-    const earned = this.state === STATE.DEAD && this.lastEarned > 0
-      ? `<br>EARNED <b>${this.lastEarned.toLocaleString()} CR</b>`
-      : '';
-    const cause = this.state === STATE.DEAD && this.deathCause
-      ? `<br>CAUGHT BY <b>${this.deathCause}</b>`
-      : '';
-    return `
-      SCORE <b>${this.score}</b><br>
-      WAVE <b>${Math.max(1, this.wave)}</b><br>
-      KILLS <b>${this.stats.kills}</b><br>
-      HEADSHOTS <b>${this.stats.headshots}</b><br>
-      ACCURACY <b>${acc.toFixed(1)}%</b>${earned}${cause}
-    `;
+  /** Everyone in the room, this player first, for pause and the results. */
+  _partyMembers() {
+    const self = {
+      name: (this.ui.mpName.value.trim() || 'PLAYER').toUpperCase(),
+      kills: this.stats?.kills ?? 0,
+      state: !this.player.alive ? 'dead' : this.session?.self?.dn === 1 ? 'down' : 'up',
+      you: true,
+    };
+    const others = (this.session?.remotes ?? this.remotes ?? []).map((r) => ({
+      name: r.name || 'PLAYER',
+      kills: r.kills ?? 0,
+      state: r.down ? 'down' : r.alive === false ? 'dead' : 'up',
+    }));
+    return [self, ...others];
   }
 
   // ----------------------------------------------------------------- combat
@@ -3949,6 +4182,9 @@ class Game {
     // continues around its parked location. Letting a distant zombie damage
     // that frozen body made a successful launch turn into a surprise death.
     if (this.travel?.piloting) return;
+    // Remembered for the results screen's "KILLED BY" line.
+    const attacker = ev.from != null ? this.session?.enemies?.find((e) => e.id === ev.from) : null;
+    if (attacker?.type?.label) this._lastHitBy = attacker.type.label;
     this.player.damage(ev.amount);
     this.shake.add(TRAUMA.hurt * Math.min(1, ev.amount / 25));
     // Knockback is applied here rather than in the simulation so it acts on
@@ -4114,9 +4350,11 @@ class Game {
 
     // Zoom toward the aimed FOV. Driven off adsT so it tracks the same ramp as
     // the sight picture and the accuracy change.
+    // baseFov is the player's FOV setting (src/ui/gamesettings.js).
+    const fov = this.baseFov || FOV;
     const targetFov = piloting ? 82 : (this.weapons.canAds
-      ? FOV + (this.weapons.def.adsFov - FOV) * this.weapons.adsT
-      : FOV) + (this.portals.transitPulse || 0) * 5;
+      ? fov + (this.weapons.def.adsFov - fov) * this.weapons.adsT
+      : fov) + (this.portals.transitPulse || 0) * 5;
     if (Math.abs(this.camera.fov - targetFov) > 0.01) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
