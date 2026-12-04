@@ -10,6 +10,46 @@ const MAX_TRACERS = 64;
 const MAX_PARTICLES = 512;
 const MAX_FLAMES = 320;
 const MAX_SMOKE = 96;
+const MAX_SPARKS = 160;
+const MAX_DECALS = 96;
+
+/**
+ * Bullet-hole decal: a dark ragged pit inside a soft scorched ring, generated
+ * as data so it exists headless and costs no request. 64px is plenty for a
+ * mark ten centimetres across.
+ */
+function bulletHoleTexture() {
+  const S = 64;
+  const data = new Uint8Array(S * S * 4);
+  let seed = 1337;
+  const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const jag = Array.from({ length: 16 }, () => 0.85 + rand() * 0.3);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = (x + 0.5) / S - 0.5, dy = (y + 0.5) / S - 0.5;
+      const a = Math.atan2(dy, dx);
+      const k = ((a / (Math.PI * 2)) + 0.5) * 16;
+      const j0 = jag[Math.floor(k) % 16], j1 = jag[(Math.floor(k) + 1) % 16];
+      const jr = j0 + (j1 - j0) * (k - Math.floor(k));
+      const r = Math.hypot(dx, dy) * 2 / jr;
+      const pit = r < 0.28 ? 1 : 0;
+      const ring = Math.max(0, 1 - Math.abs(r - 0.42) / 0.2);
+      const scorch = Math.max(0, 1 - r) ** 1.6;
+      const alpha = Math.min(1, pit + ring * 0.75 + scorch * 0.55) * (r < 1 ? 1 : 0);
+      const shade = pit ? 8 : 34 + ring * 20;
+      const i = (y * S + x) * 4;
+      data[i] = shade; data[i + 1] = shade * 0.95; data[i + 2] = shade * 0.9;
+      data[i + 3] = Math.round(alpha * 235);
+    }
+  }
+  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
 
 export class Effects {
   constructor(scene) {
@@ -106,14 +146,72 @@ export class Effects {
     this.smokePool = Array.from({ length: MAX_SMOKE }, () => ({
       active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
       life: 0, maxLife: 0.9, size: 0.18, grow: 0.35, shade: 0.18,
+      tr: 1, tg: 0.93, tb: 0.84,
     }));
     this.sNext = 0;
 
+    // ---- sparks ----------------------------------------------------------
+    // Short additive streaks drawn as one LineSegments, the tail trailing the
+    // head along the velocity. Colours run above 1.0 so they cross the bloom
+    // threshold -- the glint is what sells a ricochet off concrete or steel.
+    const spGeo = new THREE.BufferGeometry();
+    spGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_SPARKS * 6), 3));
+    spGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_SPARKS * 6), 3));
+    this.sparkGeo = spGeo;
+    this.sparks = new THREE.LineSegments(spGeo, new THREE.LineBasicMaterial({
+      vertexColors: true, transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, toneMapped: true,
+    }));
+    this.sparks.frustumCulled = false;
+    this.sparks.renderOrder = 6;
+    this.sparks.visible = false;
+    scene.add(this.sparks);
+    this.sparkPool = Array.from({ length: MAX_SPARKS }, () => ({
+      active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.2, heat: 1,
+    }));
+    this.spNext = 0;
+
+    // ---- bullet-hole decals ------------------------------------------------
+    // A ring buffer of instanced quads. Written only when a shot lands, never
+    // per frame; the oldest hole is the one a new one replaces.
+    const decalGeo = new THREE.PlaneGeometry(1, 1);
+    this.decalMaterial = new THREE.MeshStandardMaterial({
+      map: bulletHoleTexture(), transparent: true, depthWrite: false,
+      roughness: 0.95, metalness: 0,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    });
+    this.decals = new THREE.InstancedMesh(decalGeo, this.decalMaterial, MAX_DECALS);
+    this.decals.count = 0;
+    this.decals.frustumCulled = false;
+    this.decals.renderOrder = 2;
+    this.decals.visible = false;
+    scene.add(this.decals);
+    this.dNext = 0;
+    this.decalLimit = 64;
+    /** Particle detail multiplier from the quality preset (0..1). */
+    this.detail = 1;
+
     this._m = new THREE.Matrix4();
     this._q = new THREE.Quaternion();
+    this._n = new THREE.Vector3();
+    this._z = new THREE.Vector3(0, 0, 1);
     this._e = new THREE.Euler();
     this._v = new THREE.Vector3();
     this._s = new THREE.Vector3();
+  }
+
+  /** Apply a quality preset ({ effects, decals }). */
+  setQuality(preset) {
+    this.detail = Math.max(0.25, Math.min(1, preset?.effects ?? 1));
+    this.decalLimit = Math.max(0, Math.min(MAX_DECALS, preset?.decals ?? 64));
+    if (this.decals.count > this.decalLimit) this.decals.count = this.decalLimit;
+    if (this.dNext >= this.decalLimit) this.dNext = 0;
+    this.decals.visible = this.decalLimit > 0 && this.decals.count > 0;
+  }
+
+  /** How many of `n` particles this preset can afford (never below one). */
+  _count(n) {
+    return Math.max(1, Math.round(n * this.detail));
   }
 
   // -------------------------------------------------------------- tracers
@@ -164,6 +262,8 @@ export class Effects {
   _spawnSmoke(cfg) {
     const p = this.smokePool[this.sNext];
     this.sNext = (this.sNext + 1) % MAX_SMOKE;
+    // Soot tint unless the caller colours it (dust, blood mist).
+    p.tr = 1; p.tg = 0.93; p.tb = 0.84;
     Object.assign(p, cfg);
     p.active = true;
     p.life = p.maxLife;
@@ -257,12 +357,77 @@ export class Effects {
     }
   }
 
+  /** Hot streaks thrown off a surface along its normal. */
+  sparkBurst(x, y, z, nx, ny, nz, count = 6, speed = 7) {
+    for (let i = 0; i < count; i++) {
+      const p = this.sparkPool[this.spNext];
+      this.spNext = (this.spNext + 1) % MAX_SPARKS;
+      const sp = speed * (0.45 + Math.random() * 0.8);
+      p.active = true;
+      p.x = x; p.y = y; p.z = z;
+      p.vx = nx * sp + (Math.random() - 0.5) * sp * 0.9;
+      p.vy = ny * sp + (Math.random() - 0.2) * sp * 0.7;
+      p.vz = nz * sp + (Math.random() - 0.5) * sp * 0.9;
+      p.maxLife = p.life = 0.08 + Math.random() * 0.16;
+      p.heat = 0.7 + Math.random() * 0.6;
+    }
+    this.sparks.visible = true;
+  }
+
+  /**
+   * A bullet striking the world: chips, sparks, a dust puff and a hole.
+   * Separate from blockImpact so boards breaking and portals landing keep
+   * their own, decal-free look.
+   */
+  bulletImpact(x, y, z, nx, ny, nz, color) {
+    this.blockImpact(x, y, z, nx, ny, nz, color);
+    this.sparkBurst(x, y, z, nx, ny, nz, this._count(5), 6.5);
+    const r = ((color >> 16) & 255) / 255;
+    const g = ((color >> 8) & 255) / 255;
+    const b = (color & 255) / 255;
+    // Dust the colour of what was hit, lifted toward grey so it reads as
+    // powder rather than paint.
+    for (let i = 0; i < this._count(2); i++) {
+      this._spawnSmoke({
+        x: x + nx * 0.05, y: y + ny * 0.05, z: z + nz * 0.05,
+        vx: nx * (0.6 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.4,
+        vy: ny * 0.6 + 0.25 + Math.random() * 0.35,
+        vz: nz * (0.6 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.4,
+        maxLife: 0.45 + Math.random() * 0.4,
+        size: 0.05 + Math.random() * 0.04,
+        grow: 0.28 + Math.random() * 0.2,
+        shade: 0.75,
+        tr: 0.35 + r * 0.6, tg: 0.35 + g * 0.6, tb: 0.35 + b * 0.6,
+      });
+    }
+    this.decal(x, y, z, nx, ny, nz, 0.07 + Math.random() * 0.05);
+  }
+
+  /** Stamp one decal, oriented to the surface normal with a random roll. */
+  decal(x, y, z, nx, ny, nz, size) {
+    if (this.decalLimit <= 0) return;
+    const i = this.dNext;
+    this.dNext = (this.dNext + 1) % this.decalLimit;
+    this._n.set(nx, ny, nz).normalize();
+    this._q.setFromUnitVectors(this._z, this._n);
+    this._e.set(0, 0, Math.random() * Math.PI * 2);
+    TMP_Q.setFromEuler(this._e);
+    this._q.multiply(TMP_Q);
+    this._v.set(x + this._n.x * 0.004, y + this._n.y * 0.004, z + this._n.z * 0.004);
+    this._s.set(size, size, size);
+    this._m.compose(this._v, this._q, this._s);
+    this.decals.setMatrixAt(i, this._m);
+    this.decals.instanceMatrix.needsUpdate = true;
+    if (this.decals.count < this.decalLimit) this.decals.count = Math.max(this.decals.count, i + 1);
+    this.decals.visible = true;
+  }
+
   /** Chips of the block that was hit, thrown back along the surface normal. */
   blockImpact(x, y, z, nx, ny, nz, color) {
     const r = ((color >> 16) & 255) / 255;
     const g = ((color >> 8) & 255) / 255;
     const b = (color & 255) / 255;
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0, n = this._count(7); i < n; i++) {
       const sp = 2.2 + Math.random() * 3.4;
       this._spawnParticle({
         x, y, z,
@@ -283,6 +448,21 @@ export class Effects {
 
   /** Bright spray when a shot lands on an enemy. */
   fleshImpact(x, y, z, dx, dy, dz, headshot) {
+    // A dark-red mist that hangs for a moment: hits read on a zombie at range
+    // where the droplets below are a pixel or two.
+    for (let i = 0, m = this._count(headshot ? 3 : 2); i < m; i++) {
+      this._spawnSmoke({
+        x, y, z,
+        vx: -dx * (0.8 + Math.random()) + (Math.random() - 0.5) * 0.6,
+        vy: -dy * 0.8 + 0.2 + Math.random() * 0.4,
+        vz: -dz * (0.8 + Math.random()) + (Math.random() - 0.5) * 0.6,
+        maxLife: 0.32 + Math.random() * 0.3,
+        size: headshot ? 0.13 : 0.09,
+        grow: headshot ? 0.5 : 0.34,
+        shade: 1,
+        tr: 0.42, tg: 0.035, tb: 0.03,
+      });
+    }
     const n = headshot ? 12 : 6;
     for (let i = 0; i < n; i++) {
       const sp = 1.6 + Math.random() * 3.2;
@@ -357,6 +537,26 @@ export class Effects {
         r: 1,
         g: 0.25 + heat * 0.65,
         b: 0.015 + heat * 0.16,
+      });
+    }
+
+    // One brief white-hot flash at the centre: the frame the eye reads as
+    // "detonation" before the fireball takes shape.
+    this._spawnFlame({
+      x, y: y + 0.2, z, vx: 0, vy: 0, vz: 0,
+      maxLife: 0.12, size: 0.9 * scale, grow: 2.6 * scale,
+      r: 1.6, g: 1.35, b: 0.9,
+    });
+    // A low ring of dust thrown out along the ground.
+    for (let i = 0, n = this._count(10); i < n; i++) {
+      const ang = (i / n) * Math.PI * 2 + Math.random() * 0.4;
+      const sp = (5 + Math.random() * 4) * scale;
+      this._spawnSmoke({
+        x, y: y + 0.15, z,
+        vx: Math.cos(ang) * sp, vy: 0.3 + Math.random() * 0.5, vz: Math.sin(ang) * sp,
+        maxLife: 0.9 + Math.random() * 0.6,
+        size: 0.3 * scale, grow: 1.4 * scale,
+        shade: 0.55, tr: 0.82, tg: 0.74, tb: 0.62,
       });
     }
 
@@ -494,6 +694,35 @@ export class Effects {
     this.tracerGeo.attributes.color.needsUpdate = true;
     this.tracers.visible = anyTracer;
 
+    // --- sparks ---
+    if (this.sparks.visible) {
+      const sPos = this.sparkGeo.attributes.position.array;
+      const sCol = this.sparkGeo.attributes.color.array;
+      let anySpark = false;
+      for (let i = 0; i < MAX_SPARKS; i++) {
+        const p = this.sparkPool[i];
+        const o = i * 6;
+        if (!p.active || (p.life -= dt) <= 0) {
+          p.active = false;
+          sCol[o] = sCol[o + 1] = sCol[o + 2] = sCol[o + 3] = sCol[o + 4] = sCol[o + 5] = 0;
+          continue;
+        }
+        anySpark = true;
+        p.vy -= 14 * dt;
+        p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+        const k = p.life / p.maxLife;
+        const tail = 0.018 + 0.02 * k;
+        sPos[o] = p.x; sPos[o + 1] = p.y; sPos[o + 2] = p.z;
+        sPos[o + 3] = p.x - p.vx * tail; sPos[o + 4] = p.y - p.vy * tail; sPos[o + 5] = p.z - p.vz * tail;
+        const h = p.heat * k * 2.4;
+        sCol[o] = h; sCol[o + 1] = h * 0.72; sCol[o + 2] = h * 0.32;
+        sCol[o + 3] = h * 0.5; sCol[o + 4] = h * 0.25; sCol[o + 5] = h * 0.06;
+      }
+      this.sparkGeo.attributes.position.needsUpdate = true;
+      this.sparkGeo.attributes.color.needsUpdate = true;
+      this.sparks.visible = anySpark;
+    }
+
     // --- particles ---
     let anyParticle = false;
     for (let i = 0; this.particles.visible && i < MAX_PARTICLES; i++) {
@@ -570,7 +799,10 @@ export class Effects {
       this._s.set(s * (0.82 + age * 0.22), s, s * (0.82 + age * 0.22));
       this._m.compose(this._v, this._q.identity(), this._s);
       this.flames.setMatrixAt(i, this._m);
-      this.flames.setColorAt(i, TMP_COLOR.setRGB(p.r * fade, p.g * fade, p.b * fade));
+      // Hot core above 1.0 so fire crosses the bloom threshold; the ember
+      // tail (low fade) stays under it.
+      const hdr = 1 + fade * 0.9;
+      this.flames.setColorAt(i, TMP_COLOR.setRGB(p.r * fade * hdr, p.g * fade * hdr, p.b * fade * hdr));
     }
     this.flames.visible = anyFlame;
     if (anyFlame) {
@@ -601,7 +833,7 @@ export class Effects {
       this._m.compose(this._v, this._q.identity(), this._s);
       this.smoke.setMatrixAt(i, this._m);
       const shade = p.shade * fade;
-      this.smoke.setColorAt(i, TMP_COLOR.setRGB(shade, shade * 0.93, shade * 0.84));
+      this.smoke.setColorAt(i, TMP_COLOR.setRGB(shade * p.tr, shade * p.tg, shade * p.tb));
     }
     this.smoke.visible = anySmoke;
     if (anySmoke) {
@@ -615,6 +847,11 @@ export class Effects {
     for (const t of this.tracerPool) t.active = false;
     for (const p of this.flamePool) p.active = false;
     for (const p of this.smokePool) p.active = false;
+    for (const p of this.sparkPool) p.active = false;
+    this.decals.count = 0;
+    this.dNext = 0;
+    this.decals.visible = false;
+    this.sparks.visible = false;
     this.particles.visible = false;
     this.tracers.visible = false;
     this.flames.visible = false;
@@ -623,3 +860,4 @@ export class Effects {
 }
 
 const TMP_COLOR = new THREE.Color();
+const TMP_Q = new THREE.Quaternion();
