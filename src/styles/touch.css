@@ -170,13 +170,15 @@ body.touch #ammo-box {
   top: calc(64px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
   min-width: 150px; padding: 6px 10px 7px; transform-origin: top right;
 }
-body.touch #ammo-num { font-size: 34px; }
+body.touch #ammo-num { font-size: 32px; }
+/* The active weapon chip below already names the gun. */
+body.touch #ammo-name { display: none; }
 body.touch #ammo-num small { font-size: 16px; }
 body.touch #ammo-name { font-size: 12px; }
 /* Slots as a row of chips; only the drawn gun is named. */
 body.touch #weapons {
-  top: calc(124px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
-  margin: 0; flex-direction: row-reverse; flex-wrap: wrap-reverse; justify-content: flex-start;
+  top: calc(126px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
+  margin: 0; flex-direction: row; flex-wrap: wrap; justify-content: flex-end;
   max-width: 46vw; transform-origin: top right;
 }
 body.touch .wep { height: 24px; font-size: 12px; padding: 0 4px; }
@@ -204,7 +206,10 @@ body.touch #announce[data-kind="boss"] .an-main { font-size: 40px; padding: 6px 
 body.touch #announce { top: 30%; }
 /* Clear of the buttons: between the stick and the cluster. */
 body.touch #travelhud { bottom: calc(12px + env(safe-area-inset-bottom)); min-width: 0; max-width: calc(100vw - 520px); }
-body.touch #revive { bottom: auto; top: 58%; }
+body.touch #revive { bottom: auto; top: calc(50% + 40px); }
+/* The revive banner takes the prompt's place under the crosshair; the
+   prompt steps down beneath it rather than overlapping. */
+body.touch #revive.on ~ #prompt { top: calc(50% + 104px); }
 body.touch #fps { bottom: auto; top: calc(2px + env(safe-area-inset-top)); }
 
 /* The armoury's exit is pinned at the top on touch by shop.js. */
@@ -220,16 +225,26 @@ body.touch #shop .shop-item { min-height: 44px; }
   body.touch #topbar { left: calc(14px + env(safe-area-inset-left)); right: 120px; align-items: flex-start; transform-origin: top left; }
   body.touch #hud #bossbar { width: calc(100vw - 32px); }
   body.touch #hud-left { top: calc(74px + env(safe-area-inset-top)); }
-  body.touch #hud.coop #hud-left { top: calc(104px + env(safe-area-inset-top)); }
+  body.touch #hud.coop #hud-left { top: calc(124px + env(safe-area-inset-top)); }
   body.touch #hp-bar { width: 150px; }
   body.touch #hud.boss #hud-left { top: calc(124px + env(safe-area-inset-top)); }
   body.touch #ammo-box { top: calc(74px + env(safe-area-inset-top)); }
   body.touch #hud.boss #ammo-box { top: calc(124px + env(safe-area-inset-top)); }
   body.touch #weapons {
-    top: calc(134px + env(safe-area-inset-top)); flex-direction: column; flex-wrap: nowrap;
+    top: calc(142px + env(safe-area-inset-top)); flex-direction: column; flex-wrap: nowrap;
     align-items: flex-end; max-width: none;
   }
-  body.touch #hud.boss #weapons { top: calc(184px + env(safe-area-inset-top)); }
-  body.touch #feed { bottom: auto; top: 46%; right: calc(16px + env(safe-area-inset-right)); max-width: 62vw; transform-origin: top right; }
+  body.touch #hud.boss #weapons { top: calc(192px + env(safe-area-inset-top)); }
+  /* Co-op adds the room tag under the wave card, pushing the boss bar down. */
+  body.touch #hud.coop.boss #hud-left,
+  body.touch #hud.coop.boss #ammo-box { top: calc(170px + env(safe-area-inset-top)); }
+  body.touch #hud.coop.boss #weapons { top: calc(238px + env(safe-area-inset-top)); }
+  /* The feed stacks on the right under the weapon slots, narrow enough to
+     clear the left column (teammates, effects) beside it. */
+  body.touch #feed { bottom: auto; top: calc(300px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); max-width: 38vw; transform-origin: top right; }
+  body.touch #hud.boss #feed { top: calc(330px + env(safe-area-inset-top)); }
   body.touch #travelhud { bottom: auto; top: 36%; max-width: 92vw; }
 }
+
+/* No reload hint to show: give its line back. */
+body.touch #reload-hint:empty { display: none; }
