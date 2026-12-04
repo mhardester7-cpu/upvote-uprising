@@ -954,6 +954,17 @@ div.bind-key { display: inline-flex; align-items: center; justify-content: cente
   .nav-item { min-height: 32px; font-size: 19px; }
   .howto-card li { font-size: 13px; }
   .howto-card ul { gap: 4px; }
+  /* The results, party included, fit a laptop screen without scrolling. */
+  #panel-dead h2 { font-size: 76px; margin: 2px 0 4px; }
+  .dead-best { margin-top: var(--s-2); min-height: 0; }
+  .stat-grid { margin: var(--s-3) 0 var(--s-2); }
+  .stat { padding: 8px 6px; }
+  .stat b { font-size: 30px; }
+  .stat.small b { font-size: 20px; }
+  .dead-party { max-width: none; margin-top: var(--s-2); }
+  .dead-party .party { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+  .dead-party .party li { padding: 6px 12px; }
+  .dead-actions { margin-top: var(--s-4); }
 }
 /* Wide desktop: a little more scale so the front screen does not look lost. */
 @media (min-width: 1600px) and (min-height: 900px) {
@@ -984,6 +995,7 @@ div.bind-key { display: inline-flex; align-items: center; justify-content: cente
 @media (max-width: 420px) {
   /* Only the current loadout's name stays beside its label on a phone. */
   .nav-item small:not(#nav-loadout-name) { display: none; }
+  .btn-hero-sub { font-size: 9.5px; letter-spacing: .04em; padding-right: 24px; }
 }
 @media (max-width: 520px) {
   #panel-menu { padding: 72px 4px 16px; align-items: flex-start; }
