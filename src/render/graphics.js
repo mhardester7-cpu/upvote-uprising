@@ -13,6 +13,7 @@ import {
 } from './quality.js';
 import { setCloudQuality } from './sky.js';
 import { setTextureAnisotropy } from './texturequality.js';
+import { setSurfaceDetail } from './surfacepatch.js';
 
 const TEXTURE_SLOTS = [
   'map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap',
@@ -174,6 +175,8 @@ export class GraphicsQuality {
 
     // ---- effects --------------------------------------------------------
     g.effects?.setQuality?.(p);
+
+    if (setSurfaceDetail(p.surfaceDetail)) recompile = true;
 
     // ---- textures -------------------------------------------------------
     const aniso = Math.min(p.anisotropy, this.maxAnisotropy);

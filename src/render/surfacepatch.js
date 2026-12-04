@@ -26,6 +26,20 @@
 
 import * as THREE from '../../vendor/three.module.js';
 
+/**
+ * Whether newly compiled architecture uses the patch. The low preset turns it
+ * off (graphics.js recompiles on change): two samples per map and a few noise
+ * lookups are cheap on a GPU but not on the weakest integrated parts.
+ */
+let detailEnabled = true;
+export function setSurfaceDetail(enabled) {
+  const next = !!enabled;
+  const changed = next !== detailEnabled;
+  detailEnabled = next;
+  return changed;
+}
+export function surfaceDetail() { return detailEnabled; }
+
 const NOISE = /* glsl */`
   float atHash(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -101,6 +115,7 @@ function blendSample(chunk, sampler, uvVar) {
 export function antiTile(material, { wet = 0, ceiling = 0 } = {}) {
   const key = `antitile|${wet}|${ceiling}`;
   material.onBeforeCompile = (shader) => {
+    if (!detailEnabled) return;
     if (wet > 0) shader.defines.AT_WET = wet.toFixed(3);
     if (ceiling > 0) shader.defines.AT_CEILING = ceiling.toFixed(3);
     let frag = shader.fragmentShader
@@ -119,7 +134,7 @@ export function antiTile(material, { wet = 0, ceiling = 0 } = {}) {
         blendSample(THREE.ShaderChunk.aomap_fragment, 'aoMap', 'vAoMapUv'));
     shader.fragmentShader = frag;
   };
-  material.customProgramCacheKey = () => key;
+  material.customProgramCacheKey = () => `${key}|${detailEnabled ? 1 : 0}`;
   material.userData.antiTile = { wet, ceiling };
   return material;
 }

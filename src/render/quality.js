@@ -48,6 +48,7 @@ export const DEFAULT_GRAPHICS = 'auto';
  *   portalQuality   ceiling for the portal view quality ladder (0 safe .. 2 high)
  *   effects         particle detail multiplier for impacts and blasts (0..1)
  *   decals          bullet-hole decal pool size (0 = none)
+ *   surfaceDetail   anti-tiling / damp-floor / ceiling patch on architecture
  */
 export const PRESETS = Object.freeze({
   low: freeze({
@@ -64,6 +65,7 @@ export const PRESETS = Object.freeze({
     portalQuality: 0,
     effects: 0.5,
     decals: 0,
+    surfaceDetail: false,
   }),
   medium: freeze({
     pixelRatioCap: 1.25,
@@ -79,6 +81,7 @@ export const PRESETS = Object.freeze({
     portalQuality: 1,
     effects: 0.75,
     decals: 32,
+    surfaceDetail: true,
   }),
   high: freeze({
     pixelRatioCap: 1.5,
@@ -94,6 +97,7 @@ export const PRESETS = Object.freeze({
     portalQuality: 2,
     effects: 1,
     decals: 64,
+    surfaceDetail: true,
   }),
   ultra: freeze({
     pixelRatioCap: 2,
@@ -109,6 +113,7 @@ export const PRESETS = Object.freeze({
     portalQuality: 2,
     effects: 1,
     decals: 96,
+    surfaceDetail: true,
   }),
 });
 

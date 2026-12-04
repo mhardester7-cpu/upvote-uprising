@@ -47,6 +47,7 @@ test('presets get strictly more expensive from low to ultra', () => {
   assert.equal(low.grade.enabled, false);
   assert.ok(low.shadow.mapSize < 2048 && !low.shadow.soft);
   assert.ok(low.practicalLights < 10);
+  assert.equal(low.surfaceDetail, false, 'low still pays for the anti-tiling patch');
   // High is the new desktop default look: every effect on.
   const high = PRESETS.high;
   assert.ok(high.ssao.enabled && high.bloom.enabled && high.grade.enabled && high.shadow.soft);
