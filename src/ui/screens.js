@@ -60,7 +60,10 @@ export function initScreens(overlay, hooks = {}, doc = document) {
   });
 
   doc.defaultView.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    // Not `defaultPrevented`: the game's input handler cancels every key that
+    // lands on the page body, and on touch (or after a click on empty space)
+    // that is where focus sits. The release card is filtered out below.
+    if (e.key !== 'Escape') return;
     if (overlay.classList.contains('hidden')) return;
     if (hooks.isActive && !hooks.isActive()) return;
     const panels = visiblePanels(overlay);

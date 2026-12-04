@@ -54,6 +54,9 @@ test('every sub-screen has a BACK that Escape presses', async () => {
     assert.match(head, /class="back"[^>]*data-back/, `${id} has no BACK`);
   }
   assert.match(screens, /e\.key !== 'Escape'[\s\S]*querySelector\('\[data-back\]'\)[\s\S]*back\.click\(\)/);
+  // The game's input handler cancels keys that land on the page body, which is
+  // where focus sits on touch screens: BACK must not depend on defaultPrevented.
+  assert.doesNotMatch(screens, /e\.key !== 'Escape' \|\| e\.defaultPrevented/);
   assert.match(main, /initScreens\(this\.ui\.overlay/);
 });
 
