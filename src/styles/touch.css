@@ -1,0 +1,152 @@
+/* Touch controls and phone layout. Load order: base, hud, menu, touch. */
+#touch { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
+
+#touch [data-zone] {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Look is the whole screen; move is layered over its lower-left corner and
+   wins there, so a thumb in the corner steers and anywhere else aims. */
+#touch [data-zone="look"] { inset: 0; }
+#touch [data-zone="move"] { left: 0; bottom: 0; width: 45%; height: 62%; }
+
+/* The stick pad is drawn where the thumb landed rather than at a fixed spot,
+   so it is positioned in page coordinates by the script. */
+#touch-pad {
+  position: absolute; width: 132px; height: 132px;
+  margin: -66px 0 0 -66px;
+  border: 1.5px solid rgba(255,255,255,.20);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,255,255,.07), rgba(255,255,255,.02));
+  opacity: 0; transition: opacity .14s;
+}
+#touch-pad.live { opacity: 1; }
+#touch-nub {
+  position: absolute; left: 50%; top: 50%;
+  width: 54px; height: 54px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid rgba(255,255,255,.5);
+  border-radius: 50%;
+  background: rgba(255,255,255,.14);
+}
+
+#touch-btns {
+  position: absolute; right: 16px; bottom: 16px;
+  display: grid; gap: 9px;
+  /* Explicit placement rather than auto-flow: FIRE has to land under the
+     thumb in the bottom-right corner with AIM immediately beside it, and
+     letting the small buttons flow would strand AIM in the middle of the
+     screen where no thumb reaches. */
+  grid-template-columns: 54px 54px 82px;
+  grid-template-rows: 54px 54px 82px;
+  pointer-events: none;
+}
+#touch-btns [data-action="armoury"]  { grid-area: 1 / 1; }
+#touch-btns [data-action="snap"]     { grid-area: 1 / 2; }
+#touch-btns [data-action="swap"]     { grid-area: 1 / 3; }
+#touch-btns [data-action="interact"] { grid-area: 2 / 1; }
+#touch-btns [data-action="reload"]   { grid-area: 2 / 2; }
+#touch-btns [data-action="jump"]     { grid-area: 2 / 3; }
+#touch-btns [data-action="ads"]      { grid-area: 3 / 2; }
+#touch-btns [data-action="fire"]     { grid-area: 3 / 3; }
+
+/* The bottom-right corner belongs to the controls now, so the ammo readout
+   and weapon list move out from under them rather than being drawn through
+   the buttons. */
+body.touch #ammo-box { bottom: auto; top: 74px; right: 20px; }
+body.touch #vitals { left: 18px; bottom: auto; top: 56px; }
+/* The weapon list goes down the left, under the health bar: on a 390px-tall
+   landscape phone the right column is already ammo above and buttons below,
+   with nothing between them to put it in. */
+body.touch #weapons {
+  bottom: auto; top: 132px; right: auto; left: 18px; text-align: left;
+}
+/* Make room at the top right for the pause button. */
+body.touch #coins { right: 74px; }
+
+/* Pause. On desktop the browser's own Escape releases pointer lock and the
+   game treats that as the pause signal -- there is no key binding for it at
+   all. Touch has no lock to lose, so without this button a player could never
+   leave a run except by dying. */
+#touch-pause {
+  position: absolute; top: 14px; right: 16px;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  display: grid; place-items: center;
+  width: 44px; height: 44px;
+  border: 1.5px solid rgba(255,255,255,.22);
+  border-radius: 12px;
+  background: rgba(14,18,22,.42);
+  color: var(--hud);
+  font: 700 15px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: .1em;
+  text-shadow: var(--shadow);
+}
+#touch-pause.down { background: rgba(255,207,77,.30); border-color: var(--accent); }
+
+/* Fullscreen toggle, beside pause. Hidden where the API is unavailable --
+   an iPhone cannot do it at all, and offering a button that does nothing is
+   worse than not offering one. touch.js removes .unavailable when it can. */
+#touch-fs {
+  position: absolute; top: 14px; right: 68px;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  display: grid; place-items: center;
+  width: 44px; height: 44px;
+  border: 1.5px solid rgba(255,255,255,.22);
+  border-radius: 12px;
+  background: rgba(14,18,22,.42);
+  color: var(--hud);
+  font: 700 15px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  text-shadow: var(--shadow);
+}
+#touch-fs.down { background: rgba(255,207,77,.30); border-color: var(--accent); }
+#touch-fs.unavailable { display: none; }
+/* With the fullscreen button present, coins needs to clear both. */
+body.touch #coins { right: 124px; }
+/* Zoom and scroll lock.
+   touch-action on the document is what kills double-tap zoom and pinch in
+   Chrome; overscroll-behavior kills pull-to-refresh and the rubber-band.
+   Neither is enough for iOS Safari on its own -- lockGestures() supplies the
+   rest. Scoped to body.touch so a desktop browser keeps normal behaviour. */
+body.touch, body.touch #hud, body.touch canvas {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+}
+/* The panels keep their scroll: the armoury list is taller than a phone in
+   landscape, so it has to pan even though nothing else does. */
+body.touch #overlay { touch-action: pan-y; overscroll-behavior: contain; }
+
+/* Safe areas. black-translucent puts the iOS status bar over the canvas, and
+   a notch in landscape eats the left or right edge, so the controls and the
+   HUD are inset by whatever the device reports. */
+body.touch #touch-btns { right: calc(16px + env(safe-area-inset-right)); }
+body.touch #touch-pause { right: calc(16px + env(safe-area-inset-right)); }
+body.touch #touch-fs { right: calc(68px + env(safe-area-inset-right)); }
+body.touch #ammo-box { right: calc(20px + env(safe-area-inset-right)); }
+body.touch #vitals,
+body.touch #weapons { left: calc(18px + env(safe-area-inset-left)); }
+.tbtn {
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  display: grid; place-items: center;
+  width: 54px; height: 54px;
+  border: 1.5px solid rgba(255,255,255,.22);
+  border-radius: 50%;
+  background: rgba(14,18,22,.42);
+  color: var(--hud);
+  font: 700 10px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: .12em;
+  text-shadow: var(--shadow);
+  transition: background .08s, border-color .08s, transform .08s;
+}
+.tbtn.wide { width: 82px; height: 82px; font-size: 12px; }
+.tbtn.down { background: rgba(255,207,77,.30); border-color: var(--accent); transform: scale(.94); }
+.tbtn.latched { border-color: var(--accent); color: var(--accent); }
+.tbtn.fire { border-color: rgba(255,255,255,.42); background: rgba(255,90,77,.20); }

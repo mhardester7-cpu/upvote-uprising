@@ -1,0 +1,27 @@
+/* Base: tokens, reset, layers. Load order: base, hud, menu, touch. */
+:root {
+  --hud: #e8f0f2;
+  --accent: #ffcf4d;
+  --danger: #ff5a4d;
+  --shadow: 0 2px 0 #000, 0 0 8px rgba(0,0,0,.7);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0d10; }
+body {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--hud);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+canvas { display: block; width: 100%; height: 100%; }
+/* The renderer is created before its model downloads finish. Keep its
+   entire output out of the compositor until main.js has loaded and warmed
+   the final assets, so no procedural gun can leak around the loading UI. */
+body:not(.assets-ready) canvas { visibility: hidden; }
+
+/* ---------- layers ---------- */
+#hud, #overlay { position: fixed; inset: 0; pointer-events: none; }
+#overlay { pointer-events: auto; }
+.hidden { display: none !important; }
+
