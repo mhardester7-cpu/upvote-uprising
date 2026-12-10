@@ -227,6 +227,9 @@ export class SSAOPass extends Pass {
      */
     this.exclude = [];
 
+    /** How far, in metres, the depth/normal prepass draws (see render()). */
+    this.maxDistance = 70;
+
     /** Occlusion buffer size relative to the frame (quality preset). */
     this.resolutionScale = 0.5;
     this._fullWidth = width;
@@ -341,9 +344,22 @@ export class SSAOPass extends Pass {
       this.exclude[i].visible = false;
     }
 
+    // Draw the prepass only out to `maxDistance`. Contact occlusion half a
+    // metre wide is sub-pixel long before that, but the prepass used to redraw
+    // the entire map to the far plane -- a second full scene render every
+    // frame. A shorter far plane lets frustum culling drop everything beyond
+    // it, and the AO shader already reads cleared depth as unoccluded.
+    const camera = this.camera;
+    const fullFar = camera.far;
+    const shortFar = Math.min(fullFar, this.maxDistance);
+    if (shortFar !== fullFar) {
+      camera.far = shortFar;
+      camera.updateProjectionMatrix();
+    }
+
     renderer.setRenderTarget(this.normalRT);
     renderer.clear(true, true, false);
-    renderer.render(this.scene, this.camera);
+    renderer.render(this.scene, camera);
 
     for (let i = 0; i < this.exclude.length; i++) {
       this.exclude[i].visible = wasVisible[i];
@@ -361,6 +377,11 @@ export class SSAOPass extends Pass {
     u.uFar.value = this.camera.far;
     u.uRadius.value = this.radius;
     u.uBias.value = this.bias;
+
+    if (shortFar !== fullFar) {
+      camera.far = fullFar;
+      camera.updateProjectionMatrix();
+    }
 
     this.quad.material = this.aoMaterial;
     renderer.setRenderTarget(this.aoRT);

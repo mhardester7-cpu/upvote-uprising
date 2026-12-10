@@ -553,6 +553,10 @@ export class DrummerTowerRenderer {
     this.stageLight = new THREE.PointLight(0xffbb72, 4.2, 13, 1.35);
     this.stageLight.position.set(tower.x, deck + 3.5, tower.z + 0.2);
     this.mesh.add(this.stageLight);
+    // Present from the start at zero intensity, so the vending explosion never
+    // changes the scene's light count (see _explodeVendingMachine).
+    this.vendingFlash = new THREE.PointLight(0xffb32b, 0, 25, 1.4);
+    this.mesh.add(this.vendingFlash);
   }
 
   async _loadPerformanceAssets() {
@@ -854,8 +858,7 @@ export class DrummerTowerRenderer {
     this.vendingRattleAt = 0;
     for (const shard of this.vendingDebris) shard.mesh.removeFromParent();
     this.vendingDebris.length = 0;
-    this.vendingFlash?.removeFromParent();
-    this.vendingFlash = null;
+    if (this.vendingFlash) this.vendingFlash.intensity = 0;
     this.bananaRain.length = 0;
     for (const rain of this.bananaRainMeshes ?? []) rain.visible = false;
     for (const object of [this.vendingMachine, this.vendingDecor]) {
@@ -915,9 +918,16 @@ export class DrummerTowerRenderer {
       });
     }
 
-    this.vendingFlash = new THREE.PointLight(0xffb32b, 18, 25, 1.4);
+    // One light kept in the scene for good and dimmed to zero between
+    // explosions. Adding a light and taking it away changes the scene's light
+    // count, and three.js answers that by recompiling every lit shader in the
+    // world -- twice per explosion, a multi-second freeze on many machines.
+    if (!this.vendingFlash) {
+      this.vendingFlash = new THREE.PointLight(0xffb32b, 0, 25, 1.4);
+      this.mesh.add(this.vendingFlash);
+    }
+    this.vendingFlash.intensity = 18;
     this.vendingFlash.position.set(vending.x, vending.y + 1.1, vending.z);
-    this.mesh.add(this.vendingFlash);
     this._startBananaRain();
   }
 
@@ -1020,9 +1030,6 @@ export class DrummerTowerRenderer {
 
     if (this.vendingFlash) {
       this.vendingFlash.intensity = Math.max(0, this.vendingFlash.intensity - dt * 48);
-      if (this.vendingFlash.intensity === 0 && this.vendingFlash.parent) {
-        this.vendingFlash.removeFromParent();
-      }
     }
     for (const shard of this.vendingDebris) {
       if (!shard.mesh.visible || shard.settled) continue;

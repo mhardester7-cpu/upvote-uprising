@@ -331,7 +331,9 @@ export class ReverseAquarium {
     const metal = metalMaterial(); this._materials.add(metal);
     const glass = new THREE.MeshPhysicalMaterial({
       color: 0xbbeeff, roughness: 0.06, metalness: 0,
-      transmission: 0.18, transparent: true, opacity: 0.17,
+      // No `transmission`: any transmissive material makes three.js render
+      // the whole opaque scene a second time every frame. Alpha reads the same.
+      transparent: true, opacity: 0.17,
       depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.25,
     });
     const water = new THREE.MeshPhysicalMaterial({
@@ -478,8 +480,10 @@ export class ReverseAquarium {
           0xbfc276, 0.72, 5.8, Math.PI * 0.25, 0.70, 1.55,
         );
         pool.position.set(x, fixtureY - 0.04, z);
-        pool.castShadow = true;
-        pool.shadow.mapSize.set(512, 512);
+        // No shadow: each shadow-casting spot adds a shadow-map render every
+        // frame and a shadow lookup to every lit pixel on the map, all for a
+        // soft pool of light in one room.
+        pool.castShadow = false;
         const target = new THREE.Object3D();
         target.position.set(x * 0.82, -AQUARIUM_CENTRE_ABOVE_FLOOR + 0.35, z * 0.72);
         pool.target = target;

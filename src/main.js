@@ -620,6 +620,7 @@ class Game {
     if (this.interiorRig) {
       this.scene.remove(this.interiorRig);
       this.interiorRig.traverse((o) => {
+        if (o.isInstancedMesh) o.dispose();
         o.geometry?.dispose?.();
         if (o.material && o.material !== this._panelMat
           && o.material !== this._aquariumPanelMat) o.material.dispose?.();
@@ -674,14 +675,30 @@ class Game {
               color: aquarium ? 0xc1c574 : LOOK.indoor.fixtureColor,
               intensity: aquarium ? 0.18 : 1,
             });
-
-            const panel = new THREE.Mesh(panelGeo, aquarium ? aquariumPanelMat : panelMat);
-            panel.position.set(x, y - 0.05, z);
-            panel.rotation.x = Math.PI / 2;
-            rig.add(panel);
           }
         }
       }
+    }
+
+    // The panels themselves: one instanced draw per material. They used to be
+    // one Mesh each -- over eight hundred draw calls a frame for under two
+    // thousand triangles, more than the rest of the map's buildings together.
+    const panelMatrix = new THREE.Matrix4();
+    const panelTurn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+    const panelScale = new THREE.Vector3(1, 1, 1);
+    const panelPos = new THREE.Vector3();
+    for (const aquarium of [false, true]) {
+      const list = this.fixtures.filter((f) => f.aquarium === aquarium);
+      if (!list.length) continue;
+      const panels = new THREE.InstancedMesh(panelGeo, aquarium ? aquariumPanelMat : panelMat, list.length);
+      list.forEach((f, i) => {
+        panelPos.set(f.x, f.y - 0.05, f.z);
+        panels.setMatrixAt(i, panelMatrix.compose(panelPos, panelTurn, panelScale));
+      });
+      panels.instanceMatrix.needsUpdate = true;
+      panels.computeBoundingSphere();
+      panels.computeBoundingBox();
+      rig.add(panels);
     }
 
     // A dim fill that rides the camera.

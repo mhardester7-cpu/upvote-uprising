@@ -2013,7 +2013,7 @@ export class InterplanetaryTravel {
     } else {
       const ice = new THREE.MeshPhysicalMaterial({
         color: 0xb8dcff, emissive: 0x173c70, emissiveIntensity: 0.32,
-        roughness: 0.22, metalness: 0.02, transmission: 0.08, transparent: true, opacity: 0.9,
+        roughness: 0.22, metalness: 0.02, transparent: true, opacity: 0.9,
       });
       // Nyx forms parallel pressure ridges running away from the northern
       // berth. They frame long sightlines and are deliberately unlike the

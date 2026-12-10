@@ -238,10 +238,16 @@ export class BuildingRenderer {
     const barrels = [[], [], []];
     // Doors are individual meshes, not instances: they are removed one at a
     // time when bought, and pulling one instance out of an InstancedMesh means
-    // rewriting the whole buffer. Boards are the same story, one board at a
-    // time, plus they move while they are being worked on.
+    // rewriting the whole buffer. Boards, which number in the hundreds, are
+    // instanced per size instead and kept addressable by slot (_buildBoard).
     this.doorMeshes = new Map();
     this.boardMeshes = new Map();
+    this.boardBatches = new Map();
+    this._boardMatrix = new THREE.Matrix4();
+    this._boardQuat = new THREE.Quaternion();
+    this._boardEuler = new THREE.Euler();
+    this._boardScale = new THREE.Vector3(1, 1, 1);
+    this._boardPos = new THREE.Vector3();
     this.secretMeshes = new Map();
 
     const put = (key, item) => {
@@ -703,35 +709,96 @@ export class BuildingRenderer {
   /**
    * One board across a window, kept addressable so it can be torn off.
    *
-   * Its rest pose is remembered rather than read back off the mesh, because
-   * the shake writes to the same transform every frame and a pose derived from
-   * a shaken mesh drifts.
+   * Boards are drawn instanced, one InstancedMesh per board size: there are
+   * hundreds of them and a Mesh each was hundreds of draw calls a frame. The
+   * handle in `boardMeshes` records which slot of which batch a board holds.
+   *
+   * Its rest pose is remembered rather than read back off the instance,
+   * because the shake writes to the same transform every frame and a pose
+   * derived from a shaken board drifts.
    */
   _buildBoard(p) {
     if (!this.boardMat) {
       this.boardMat = this._track(standard(MATERIALS.board));
     }
-    const mesh = new THREE.Mesh(
-      chamferedBox(p.sx, p.sy, p.sz, 0.018, TILE.board),
-      this.boardMat,
-    );
+    const batch = this._boardBatch(p);
+    if (batch.boards.length >= batch.mesh.instanceMatrix.count) {
+      this._growBoardBatch(batch, batch.mesh.instanceMatrix.count * 2);
+    }
     const rest = new THREE.Vector3(p.x, p.y + p.sy / 2, p.z);
-    mesh.position.copy(rest);
-    mesh.userData.rest = rest;
+    const handle = { batch, index: batch.boards.length, rest };
+    batch.boards.push(p);
+    batch.mesh.count = batch.boards.length;
+    this.boardMeshes.set(p, handle);
+    this._poseBoard(handle, rest, 0);
+  }
+
+  /** The instanced batch that boards of this size are drawn in. */
+  _boardBatch(p) {
+    const key = `${p.sx}|${p.sy}|${p.sz}`;
+    let batch = this.boardBatches.get(key);
+    if (!batch) {
+      batch = {
+        geometry: chamferedBox(p.sx, p.sy, p.sz, 0.018, TILE.board),
+        mesh: null,
+        boards: [],
+      };
+      this.boardBatches.set(key, batch);
+      this._growBoardBatch(batch, 64);
+    }
+    return batch;
+  }
+
+  /** Replace a batch's mesh with a larger one, keeping every placed board. */
+  _growBoardBatch(batch, capacity) {
+    const old = batch.mesh;
+    const mesh = new THREE.InstancedMesh(batch.geometry, this.boardMat, capacity);
+    // Boards are spread over the whole map and shake in place, so a bounding
+    // sphere would need recomputing on every change. They are a few dozen
+    // triangles each; drawing all of them in one call is cheaper than culling.
+    mesh.frustumCulled = false;
+    mesh.count = batch.boards.length;
+    if (old) {
+      mesh.instanceMatrix.array.set(old.instanceMatrix.array.subarray(0, batch.boards.length * 16));
+      this.scene.remove(old);
+      old.dispose();
+      const i = this.objects.indexOf(old);
+      if (i >= 0) this.objects.splice(i, 1);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
     this._add(mesh);
-    this.boardMeshes.set(p, mesh);
+    batch.mesh = mesh;
+  }
+
+  /** Write one board's transform into its batch. */
+  _poseBoard(handle, position, roll) {
+    this._boardEuler.set(0, 0, roll);
+    this._boardQuat.setFromEuler(this._boardEuler);
+    this._boardMatrix.compose(position, this._boardQuat, this._boardScale);
+    handle.batch.mesh.setMatrixAt(handle.index, this._boardMatrix);
+    handle.batch.mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Take a board that has been prised off out of the scene. */
   removeBoard(p) {
-    const mesh = this.boardMeshes.get(p);
-    if (!mesh) return null;
-    this.scene.remove(mesh);
-    mesh.geometry.dispose();
+    const handle = this.boardMeshes.get(p);
+    if (!handle) return null;
+    const { batch } = handle;
+    const last = batch.boards.length - 1;
+    // Swap the last board into the freed slot so the live boards stay packed.
+    if (handle.index !== last) {
+      const moved = batch.boards[last];
+      const movedHandle = this.boardMeshes.get(moved);
+      batch.mesh.getMatrixAt(last, this._boardMatrix);
+      batch.mesh.setMatrixAt(handle.index, this._boardMatrix);
+      batch.boards[handle.index] = moved;
+      movedHandle.index = handle.index;
+    }
+    batch.boards.pop();
+    batch.mesh.count = batch.boards.length;
+    batch.mesh.instanceMatrix.needsUpdate = true;
     this.boardMeshes.delete(p);
-    const i = this.objects.indexOf(mesh);
-    if (i >= 0) this.objects.splice(i, 1);
-    return mesh.userData.rest;
+    return handle.rest;
   }
 
   /** Nail one back up. */
@@ -768,23 +835,27 @@ export class BuildingRenderer {
       // torn from the bottom, because the bottom board is the one in the way of
       // climbing through.
       const board = b.boards[0];
-      const mesh = board && this.boardMeshes.get(board);
-      if (!mesh) continue;
-      const rest = mesh.userData.rest;
+      const handle = board && this.boardMeshes.get(board);
+      if (!handle) continue;
+      const rest = handle.rest;
       if (!b.working) {
-        mesh.position.copy(rest);
-        mesh.rotation.set(0, 0, 0);
+        // Settle it once, rather than rewriting every board every frame.
+        if (handle.shaking) {
+          handle.shaking = false;
+          this._poseBoard(handle, rest, 0);
+        }
         continue;
       }
+      handle.shaking = true;
       // Amplitude rises with progress, so a barrier about to give reads as one
       // about to give.
       const amp = 0.02 + b.progress * 0.06;
-      mesh.position.set(
+      this._boardPos.set(
         rest.x + Math.sin(time * 41) * amp,
         rest.y + Math.sin(time * 33) * amp * 0.6,
         rest.z + Math.cos(time * 37) * amp,
       );
-      mesh.rotation.z = Math.sin(time * 29) * (0.02 + b.progress * 0.07);
+      this._poseBoard(handle, this._boardPos, Math.sin(time * 29) * (0.02 + b.progress * 0.07));
     }
   }
 
@@ -878,6 +949,7 @@ export class BuildingRenderer {
     this.materials.length = 0;
     this.doorMeshes?.clear();
     this.boardMeshes?.clear();
+    this.boardBatches?.clear();
     this.secretMeshes?.clear();
     this.boardMat = null;
   }

@@ -27,6 +27,7 @@ export async function loadModelFile(url) {
 
   if (ext === 'gltf' || ext === 'glb') {
     const gltf = await new GLTFLoader().loadAsync(url);
+    stripTransmission(gltf.scene);
     return { scene: gltf.scene, animations: gltf.animations ?? [] };
   }
 
@@ -52,4 +53,29 @@ export async function loadModelFile(url) {
   }
 
   throw new Error(`unsupported model format ".${ext}"`);
+}
+
+/**
+ * Replace physical transmission with plain alpha blending.
+ *
+ * One visible material with `transmission > 0` makes three.js render every
+ * opaque object in the scene a second time, every frame, into a transmission
+ * buffer. A downloaded eyeball and a generator's glass window were doubling
+ * the whole world's draw calls for a refraction effect nobody could see at
+ * that size. Ordinary transparency reads the same at gameplay distance.
+ */
+export function stripTransmission(root) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!m || !(m.transmission > 0)) continue;
+      const t = m.transmission;
+      m.transmission = 0;
+      m.transparent = true;
+      m.opacity = Math.min(m.opacity ?? 1, 1 - 0.7 * t);
+      m.depthWrite = false;
+      m.needsUpdate = true;
+    }
+  });
+  return root;
 }

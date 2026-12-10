@@ -280,10 +280,83 @@ export async function mountModels(scene, world, {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
+  if (!isCurrent()) return cancel();
+  added.push(...batchStaticModels(scene, added));
   return added;
+}
+
+/** Side of the square cells repeated props are batched within, in metres. */
+const BATCH_CELL = 32;
+/** Fewer copies than this in one cell are left as ordinary meshes. */
+const BATCH_MIN = 3;
+
+/**
+ * Collapse repeated static props into instanced draws.
+ *
+ * The map scatters the same handful of crates, boxes and barrels a few hundred
+ * times, and a glTF prop is several meshes deep: drawn one Mesh at a time that
+ * was well over a thousand draw calls a frame -- most of the frame's CPU cost,
+ * paid again for the shadow map and the occlusion prepass. Every copy shares
+ * its geometry and material with the cached source, so each (geometry,
+ * material) pair can be drawn as one InstancedMesh instead.
+ *
+ * Batches are per map cell rather than map-wide, so frustum culling still
+ * drops the crates behind you instead of drawing every crate on the map.
+ * Mirrored copies are left alone: an instanced draw cannot flip face winding
+ * per instance, so they would render inside out.
+ *
+ * @returns {THREE.InstancedMesh[]} the batches added to the scene
+ */
+export function batchStaticModels(scene, roots) {
+  const buckets = new Map();
+  const centre = new THREE.Vector3();
+  for (const root of roots) {
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh) return;
+      if (o.morphTargetInfluences?.length || !o.geometry || !o.material) return;
+      if (o.matrixWorld.determinant() <= 0) return;
+      for (let p = o; p; p = p.parent) if (!p.visible) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      centre.setFromMatrixPosition(o.matrixWorld);
+      const cell = `${Math.floor(centre.x / BATCH_CELL)},${Math.floor(centre.z / BATCH_CELL)}`;
+      const key = `${o.geometry.uuid}|${mats.map((m) => m.uuid).join(',')}|${cell}`;
+      let list = buckets.get(key);
+      if (!list) buckets.set(key, list = []);
+      list.push(o);
+    });
+  }
+
+  const batches = [];
+  for (const list of buckets.values()) {
+    if (list.length < BATCH_MIN) continue;
+    const first = list[0];
+    const batch = new THREE.InstancedMesh(first.geometry, first.material, list.length);
+    batch.name = `batch:${first.name || first.geometry.name || 'prop'}`;
+    batch.castShadow = list.some((o) => o.castShadow);
+    batch.receiveShadow = list.some((o) => o.receiveShadow);
+    batch.renderOrder = first.renderOrder;
+    for (let i = 0; i < list.length; i++) {
+      batch.setMatrixAt(i, list[i].matrixWorld);
+      list[i].removeFromParent();
+    }
+    batch.instanceMatrix.needsUpdate = true;
+    batch.computeBoundingBox();
+    batch.computeBoundingSphere();
+    // The instance matrices are already world matrices.
+    batch.matrixAutoUpdate = false;
+    batch.updateMatrixWorld(true);
+    scene.add(batch);
+    batches.push(batch);
+  }
+  return batches;
 }
 
 /** Drop everything mountModels added. Geometry is shared, so only the tree goes. */
 export function disposeModels(scene, added) {
-  for (const obj of added ?? []) scene.remove(obj);
+  for (const obj of added ?? []) {
+    scene.remove(obj);
+    // A batch owns its instance buffer (never the shared geometry).
+    if (obj.isInstancedMesh) obj.dispose();
+  }
 }
