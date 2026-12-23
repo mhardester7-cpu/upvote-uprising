@@ -312,7 +312,7 @@ export class HUD {
     this._set('weplist', key, () => {
       this.el.weapons.innerHTML = weapons.map((w, i) => {
         const tier = tierOf(w.def).id;
-        return `<div class="wep tier-${tier}${i === activeIndex ? ' active' : ''}">` +
+        return `<div class="wep tier-${tier}${i === activeIndex ? ' active' : ''}" data-slot="${w.slot}">` +
           `<span class="slot">${escapeHtml(labels[i])}</span>` +
           `<span class="wn">${escapeHtml(w.def.name)}</span></div>`;
       }).join('');

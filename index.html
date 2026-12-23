@@ -209,18 +209,19 @@
 <div id="touch" class="hidden">
   <div data-zone="look"></div>
   <div data-zone="move"></div>
-  <div id="touch-pad" data-stick-pad><div id="touch-nub" data-stick-nub></div></div>
+  <div id="touch-pad" data-stick-pad><i class="lock" aria-hidden="true"></i><div id="touch-nub" data-stick-nub></div></div>
   <div id="touch-pause" data-action="pause">II</div>
   <div id="touch-fs" class="unavailable" data-action="fullscreen">⛶</div>
+  <div class="tbtn fire left" data-action="fire"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c2.6 2 3.8 4.600 3.8 7.500V17H8.200V9.500C8.200 6.600 9.400 4 12 2z"/><path d="M8.200 18.600h7.600V22H8.200z"/></svg><span>FIRE</span></div>
   <div id="touch-btns">
-    <div class="tbtn" data-action="armoury">ARM</div>
-    <div class="tbtn" data-action="snap">SNAP</div>
-    <div class="tbtn" data-action="swap">SWAP</div>
-    <div class="tbtn" data-action="interact">USE</div>
-    <div class="tbtn" data-action="reload">RLD</div>
-    <div class="tbtn" data-action="jump">JUMP</div>
-    <div class="tbtn" data-action="ads">AIM</div>
-    <div class="tbtn wide fire" data-action="fire">FIRE</div>
+    <div class="tbtn away" data-action="armoury"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-1.200 12H5.200z"/><path class="ln" d="M8.500 10V6.500a3.500 3.500 0 0 1 7 0V10"/></svg><span>ARM</span></div>
+    <div class="tbtn away" data-action="snap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.500 2 5 13.500h5.500L9 22l9-12h-6z"/></svg><span>SNAP</span></div>
+    <div class="tbtn" data-action="swap"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ln" d="M4 8.500h14m-4-4.500 4.500 4.500L14 13M20 16H6m4-4.500L5.500 16l4.500 4.500"/></svg><span>SWAP</span></div>
+    <div class="tbtn" data-action="interact"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V4.500a1.500 1.500 0 0 1 3 0V10l5.500 1.200c1.200.3 1.800 1.200 1.600 2.400l-.9 5.200c-.3 1.700-1.400 2.700-3.100 2.700H12c-1.300 0-2.300-.5-3-1.500l-4-5.600c-.9-1.400.8-2.800 2.100-1.700z"/></svg><span>USE</span></div>
+    <div class="tbtn" data-action="reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ln" d="M19 12a7 7 0 1 1-2.300-5.200"/><path d="M20 2.500v6h-6z"/></svg><span>RELOAD</span></div>
+    <div class="tbtn" data-action="jump"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ln" d="m5 12.500 7-7 7 7M5 19l7-7 7 7"/></svg><span>JUMP</span></div>
+    <div class="tbtn" data-action="ads"><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="ln" cx="12" cy="12" r="6.500"/><path class="ln" d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1.500"/></svg><span>AIM</span></div>
+    <div class="tbtn fire" data-action="fire"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c2.6 2 3.8 4.600 3.8 7.500V17H8.200V9.500C8.200 6.600 9.400 4 12 2z"/><path d="M8.200 18.600h7.600V22H8.200z"/></svg><span>FIRE</span></div>
   </div>
 </div>
 
@@ -525,6 +526,7 @@
     <div class="tabs settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections"></div>
     <div class="settings-body" id="settings-body">
       <div class="settings-pane" id="pane-gameplay" role="tabpanel"></div>
+      <div class="settings-pane" id="pane-touch" role="tabpanel"></div>
       <div class="settings-pane" id="pane-graphics" role="tabpanel"></div>
       <div class="settings-pane" id="pane-audio" role="tabpanel"></div>
       <div class="settings-pane" id="pane-controls" role="tabpanel">
@@ -566,7 +568,9 @@
         <div class="keys-desktop howto-keys" id="howto-keys"></div>
         <ul class="touch-only">
           <li>Left thumb anywhere low on the screen moves; drag the right side to aim.</li>
-          <li>FIRE, AIM, JUMP and USE sit under your right thumb. ARM opens the armoury.</li>
+          <li>FIRE, AIM and JUMP sit under your right thumb. Keep sliding while you hold them to turn.</li>
+          <li>SWAP steps through every gun you carry, or tap a gun in the list to draw it.</li>
+          <li>Push the stick all the way up and let go to keep running. Tap the message under the crosshair to use, open or buy.</li>
           <li>The II button pauses.</li>
         </ul>
       </section>

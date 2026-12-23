@@ -12,49 +12,64 @@
 #touch [data-zone="look"] { inset: 0; }
 #touch [data-zone="move"] { left: 0; bottom: 0; width: 45%; height: 62%; }
 
-/* The stick pad is drawn where the thumb landed rather than at a fixed spot,
-   so it is positioned in page coordinates by the script. */
+#touch { --ts: 1; --sr: env(safe-area-inset-right); --sl: env(safe-area-inset-left); --sb: env(safe-area-inset-bottom); }
+
+/* The stick rests at a painted home position and jumps to the thumb when one
+   lands, positioned in page coordinates by the script. */
 #touch-pad {
-  position: absolute; width: 132px; height: 132px;
-  margin: -66px 0 0 -66px;
-  border: 1.5px solid rgba(255,255,255,.22);
+  position: absolute; width: 124px; height: 124px;
+  left: calc(104px + var(--sl)); top: calc(100% - 98px - var(--sb));
+  margin: -62px 0 0 -62px;
+  border: 1.5px solid rgba(255,255,255,.3);
   border-radius: 50%;
-  background:
-    radial-gradient(circle, rgba(255,255,255,0) 58%, rgba(255,255,255,.07) 59% 60%, rgba(255,255,255,0) 61%),
-    radial-gradient(circle, rgba(14,18,24,.35), rgba(14,18,24,.15));
-  box-shadow: 0 0 0 1px rgba(0,0,0,.25), inset 0 0 24px rgba(0,0,0,.25);
-  opacity: 0; transition: opacity .14s;
+  background: radial-gradient(circle, rgba(14,18,24,.12) 40%, rgba(14,18,24,.34));
+  opacity: .5; transition: opacity .14s;
 }
 #touch-pad.live { opacity: 1; }
+#touch-pad.sprint { border-color: var(--accent); }
 #touch-nub {
   position: absolute; left: 50%; top: 50%;
-  width: 56px; height: 56px;
+  width: 52px; height: 52px;
   transform: translate(-50%, -50%);
-  border: 2px solid rgba(255,255,255,.7);
+  border: 2px solid rgba(255,255,255,.75);
   border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.4), rgba(255,255,255,.12));
-  box-shadow: 0 4px 14px rgba(0,0,0,.4), 0 0 0 4px rgba(255,107,44,.18);
+  background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.42), rgba(255,255,255,.14));
 }
+/* Keep-running marker: shows while pushing up, fills once it will hold. */
+#touch-pad .lock {
+  position: absolute; left: 50%; top: -42px; width: 20px; height: 20px; margin-left: -10px;
+  background: #fff; opacity: 0; transition: opacity .12s;
+  clip-path: polygon(50% 0, 100% 50%, 72% 50%, 72% 100%, 28% 100%, 28% 50%, 0 50%);
+}
+#touch-pad.sprint .lock { opacity: .55; }
+#touch-pad.locked .lock { opacity: 1; background: var(--accent); }
 
+/* Right thumb. Each button is placed by hand on an arc around FIRE, measured
+   from the bottom-right corner, so the box itself takes no taps and everything
+   between the buttons is still look surface. */
 #touch-btns {
-  position: absolute; right: 16px; bottom: 16px;
-  display: grid; gap: 9px;
-  /* Explicit placement rather than auto-flow: FIRE has to land under the
-     thumb in the bottom-right corner with AIM immediately beside it, and
-     letting the small buttons flow would strand AIM in the middle of the
-     screen where no thumb reaches. */
-  grid-template-columns: 54px 54px 82px;
-  grid-template-rows: 54px 54px 82px;
+  position: absolute; right: calc(12px + var(--sr)); bottom: calc(10px + var(--sb));
+  width: 230px; height: 216px;
+  scale: var(--ts); transform-origin: bottom right;
   pointer-events: none;
 }
-#touch-btns [data-action="armoury"]  { grid-area: 1 / 1; }
-#touch-btns [data-action="snap"]     { grid-area: 1 / 2; }
-#touch-btns [data-action="swap"]     { grid-area: 1 / 3; }
-#touch-btns [data-action="interact"] { grid-area: 2 / 1; }
-#touch-btns [data-action="reload"]   { grid-area: 2 / 2; }
-#touch-btns [data-action="jump"]     { grid-area: 2 / 3; }
-#touch-btns [data-action="ads"]      { grid-area: 3 / 2; }
-#touch-btns [data-action="fire"]     { grid-area: 3 / 3; }
+#touch-btns .tbtn { position: absolute; right: var(--x); bottom: var(--y); }
+#touch-btns [data-action="fire"]     { --x: 58px;  --y: 50px;  --d: 84px; }
+#touch-btns [data-action="ads"]      { --x: 0px;   --y: 122px; --d: 62px; }
+#touch-btns [data-action="jump"]     { --x: 0px;   --y: 14px;  --d: 56px; }
+#touch-btns [data-action="reload"]   { --x: 76px;  --y: 0px;   --d: 46px; }
+#touch-btns [data-action="swap"]     { --x: 144px; --y: 14px;  --d: 52px; }
+#touch-btns [data-action="interact"] { --x: 152px; --y: 76px;  --d: 52px; }
+#touch-btns [data-action="armoury"]  { --x: 128px; --y: 138px; --d: 48px; }
+#touch-btns [data-action="snap"]     { --x: 72px;  --y: 146px; --d: 48px; }
+
+/* Left trigger, above the stick: shoot with one hand while the other turns. */
+.tbtn.fire.left {
+  --d: 58px; position: absolute;
+  left: calc(12px + var(--sl)); bottom: calc(176px + var(--sb));
+  scale: var(--ts); transform-origin: bottom left;
+}
+#touch.no-left-fire .tbtn.left { display: none; }
 
 /* Pause. On desktop the browser's own Escape releases pointer lock and the
    game treats that as the pause signal -- there is no key binding for it at
@@ -100,46 +115,39 @@ body.touch, body.touch #hud, body.touch canvas {
    landscape, so it has to pan even though nothing else does. */
 body.touch #overlay { touch-action: pan-y; overscroll-behavior: contain; }
 
-/* Safe areas. black-translucent puts the iOS status bar over the canvas, and
-   a notch in landscape eats the left or right edge, so the controls and the
-   HUD are inset by whatever the device reports. */
-body.touch #touch-btns {
-  right: calc(16px + env(safe-area-inset-right));
-  bottom: calc(16px + env(safe-area-inset-bottom));
-}
-
+/* Drawn as outlines over the picture rather than filled discs: the player has
+   to see the zombie behind the button. */
 .tbtn {
   pointer-events: auto;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  display: grid; place-items: center;
-  width: 54px; height: 54px;
-  border: 1.5px solid rgba(255,255,255,.24);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  width: var(--d, 52px); height: var(--d, 52px);
+  border: 1.5px solid rgba(255,255,255,.38);
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 30%, rgba(40,48,58,.62), rgba(12,16,22,.55));
-  box-shadow: 0 6px 16px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.08);
-  color: var(--text);
-  font: 800 12px/1 var(--font-display);
-  letter-spacing: .12em;
-  text-shadow: var(--shadow);
-  transition: background .08s, border-color .08s, transform .08s, box-shadow .08s;
+  background: rgba(10,14,20,.34);
+  color: #fff;
+  font: 700 9px/1 var(--font-display);
+  letter-spacing: .08em;
+  text-shadow: 0 1px 2px rgba(0,0,0,.9);
+  transition: background .08s, border-color .08s, transform .08s, opacity .15s;
 }
-.tbtn.wide { width: 82px; height: 82px; font-size: 15px; letter-spacing: .16em; }
-.tbtn.down {
-  background: rgba(255,107,44,.34); border-color: var(--accent); transform: scale(.93);
-  box-shadow: 0 0 0 4px rgba(255,107,44,.2), 0 4px 10px rgba(0,0,0,.3);
-}
-.tbtn.latched { border-color: var(--accent); color: var(--accent); background: rgba(255,107,44,.16); }
-.tbtn.fire {
-  border: 2px solid rgba(255,107,44,.85);
-  background: radial-gradient(circle at 50% 35%, rgba(255,107,44,.42), rgba(160,40,10,.3));
-  box-shadow: 0 0 0 4px rgba(255,107,44,.14), 0 8px 20px rgba(0,0,0,.35);
-}
-.tbtn.fire.down { background: rgba(255,107,44,.62); }
-/* USE and ARM are the context buttons; tint them so the prompt's "USE" key
-   chip and the button it names look like the same thing. */
-#touch-btns [data-action="interact"] { border-color: rgba(255,255,255,.5); }
-#touch-btns [data-action="armoury"] { color: var(--gold); border-color: rgba(255,207,77,.45); }
+/* A little reach beyond the drawn edge, for thumbs. */
+.tbtn::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; }
+.tbtn svg { width: 46%; height: 46%; fill: currentColor; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+.tbtn svg .ln { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.tbtn.down { background: rgba(255,107,44,.42); border-color: var(--accent); transform: scale(.93); }
+.tbtn.latched { border-color: var(--accent); color: var(--accent-hi); background: rgba(255,107,44,.2); }
+.tbtn.fire { border: 2px solid rgba(255,107,44,.9); background: rgba(190,60,20,.34); }
+.tbtn.fire span { display: none; }
+.tbtn.fire.down { background: rgba(255,107,44,.66); }
+/* Lit when the prompt under the crosshair is asking for it. */
+.tbtn.ready { border-color: #fff; background: rgba(255,255,255,.26); box-shadow: 0 0 0 4px rgba(255,255,255,.14); }
+#touch-btns [data-action="interact"]:not(.ready):not(.down) { opacity: .6; }
+.tbtn.away { display: none; }
+#touch-btns [data-action="armoury"] { color: var(--gold); border-color: rgba(255,207,77,.7); }
+#touch-btns [data-action="snap"] { color: #e08cff; border-color: #c04ae0; }
+.tab[hidden] { display: none; }
 
 /* ======================================================================
    HUD on touch.
@@ -162,33 +170,44 @@ body.touch #streak-count { font-size: 26px; }
 body.touch .fx-blurb { display: none; }
 body.touch #effects { width: 180px; }
 
+/* A phone held sideways is under 450px tall: draw the HUD smaller there. */
+@media (max-height: 500px) {
+  body.touch #hud { --hs: calc(var(--hud-scale, 1) * .78); }
+}
+body.touch #vitals, body.touch #ammo-box, body.touch #wave-card { background: rgba(10,14,20,.46); }
+/* Blurring what is behind a panel re-reads the whole canvas every frame. */
+body.touch #hud *, body.touch #touch * { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
 body.touch #hud-right { display: contents; }
 body.touch #ammo-box, body.touch #weapons, body.touch #feed, body.touch #ffa {
   position: absolute; scale: var(--hs);
 }
+/* Ammo and guns sit bottom centre, between the thumbs. */
 body.touch #ammo-box {
-  top: calc(64px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
-  min-width: 150px; padding: 6px 10px 7px; transform-origin: top right;
+  bottom: calc(8px + env(safe-area-inset-bottom)); left: 50%; right: auto; top: auto;
+  translate: -50% 0; min-width: 120px; padding: 4px 10px 5px; gap: 2px; transform-origin: bottom center;
+  align-items: center; text-align: center;
 }
 body.touch #ammo-num { font-size: 32px; }
-/* The active weapon chip below already names the gun. */
-body.touch #ammo-name { display: none; }
 body.touch #ammo-num small { font-size: 16px; }
-body.touch #ammo-name { font-size: 12px; }
-/* Slots as a row of chips; only the drawn gun is named. */
+/* The active weapon chip already names the gun. */
+body.touch #ammo-name { display: none; }
+/* Slots as a row of chips; only the drawn gun is named. Tapped by position
+   (touch.js), so they need no layer of their own above the look surface. */
 body.touch #weapons {
-  top: calc(126px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
-  margin: 0; flex-direction: row; flex-wrap: wrap; justify-content: flex-end;
-  max-width: 46vw; transform-origin: top right;
+  bottom: calc(14px + 54px * var(--hs) + env(safe-area-inset-bottom)); left: 50%; right: auto; top: auto;
+  translate: -50% 0; margin: 0; width: max-content; max-width: 360px;
+  flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 6px;
+  transform-origin: bottom center;
 }
-body.touch .wep { height: 24px; font-size: 12px; padding: 0 4px; }
-body.touch .wep.active { height: 26px; padding-right: 9px; font-size: 13px; }
+body.touch .wep { height: 40px; min-width: 42px; justify-content: center; font-size: 13px; padding: 0 7px; }
+body.touch .wep.active { height: 40px; padding: 0 11px; font-size: 14px; }
 body.touch .wep:not(.active) .wn { display: none; }
-body.touch #ffa { top: calc(158px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); transform-origin: top right; }
-/* Landscape: the feed sits just left of the button cluster, bottom-up. */
+body.touch #ffa { top: calc(66px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); transform-origin: top right; }
+/* Landscape: the feed hangs under the pause button, above the thumb. */
 body.touch #feed {
-  bottom: calc(14px + env(safe-area-inset-bottom)); right: calc(250px + env(safe-area-inset-right));
-  max-width: min(300px, 32vw); transform-origin: bottom right;
+  bottom: auto; top: calc(64px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
+  max-width: min(300px, 34vw); max-height: 96px; overflow: hidden; transform-origin: top right;
 }
 body.touch #feed .fi { font-size: 12px; padding-top: 4px; padding-bottom: 4px; }
 
@@ -228,21 +247,15 @@ body.touch #shop .shop-item { min-height: 44px; }
   body.touch #hud.coop #hud-left { top: calc(124px + env(safe-area-inset-top)); }
   body.touch #hp-bar { width: 150px; }
   body.touch #hud.boss #hud-left { top: calc(124px + env(safe-area-inset-top)); }
-  body.touch #ammo-box { top: calc(74px + env(safe-area-inset-top)); }
-  body.touch #hud.boss #ammo-box { top: calc(124px + env(safe-area-inset-top)); }
-  body.touch #weapons {
-    top: calc(142px + env(safe-area-inset-top)); flex-direction: column; flex-wrap: nowrap;
-    align-items: flex-end; max-width: none;
-  }
-  body.touch #hud.boss #weapons { top: calc(192px + env(safe-area-inset-top)); }
-  /* Co-op adds the room tag under the wave card, pushing the boss bar down. */
-  body.touch #hud.coop.boss #hud-left,
-  body.touch #hud.coop.boss #ammo-box { top: calc(170px + env(safe-area-inset-top)); }
-  body.touch #hud.coop.boss #weapons { top: calc(238px + env(safe-area-inset-top)); }
-  /* The feed stacks on the right under the weapon slots, narrow enough to
-     clear the left column (teammates, effects) beside it. */
-  body.touch #feed { bottom: auto; top: calc(300px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); max-width: 38vw; transform-origin: top right; }
-  body.touch #hud.boss #feed { top: calc(330px + env(safe-area-inset-top)); }
+  /* The bottom belongs to two thumbs here, so the guns move above them. */
+  body.touch #ammo-box { bottom: calc(248px + env(safe-area-inset-bottom)); }
+  body.touch #weapons { bottom: calc(310px + env(safe-area-inset-bottom)); max-width: 86vw; }
+  body.touch #hud.coop.boss #hud-left { top: calc(170px + env(safe-area-inset-top)); }
+  body.touch #feed { top: calc(74px + env(safe-area-inset-top)); max-width: 44vw; }
+  body.touch #hud.boss #feed { top: calc(124px + env(safe-area-inset-top)); }
+  body.touch #hud.coop.boss #feed { top: calc(170px + env(safe-area-inset-top)); }
+  #touch-pad { left: calc(84px + var(--sl)); }
+  #touch-btns { scale: calc(var(--ts) * .92); }
   body.touch #travelhud { bottom: auto; top: 36%; max-width: 92vw; }
 }
 

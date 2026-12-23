@@ -37,6 +37,11 @@ export const SETTINGS = Object.freeze({
   'uu.volume.master': { kind: 'number', min: 0, max: 1, step: 0.05, def: 1 },
   'uu.volume.music': { kind: 'number', min: 0, max: 1, step: 0.05, def: 1 },
   'uu.volume.sfx': { kind: 'number', min: 0, max: 1, step: 0.05, def: 1 },
+  'uu.touch.aim': { kind: 'choice', values: ['tap', 'hold'], def: 'tap' },
+  'uu.touch.adsSensitivity': { kind: 'number', min: 0.4, max: 2, step: 0.05, def: 1 },
+  'uu.touch.assist': { kind: 'switch', def: '1' },
+  'uu.touch.leftFire': { kind: 'switch', def: '1' },
+  'uu.touch.size': { kind: 'number', min: 0.8, max: 1.3, step: 0.05, def: 1 },
   'uu.reducedMotion': { kind: 'switch', def: () => (prefersReducedMotion() ? '1' : '0') },
 });
 

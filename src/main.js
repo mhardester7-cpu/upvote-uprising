@@ -14,8 +14,9 @@ import * as THREE from '../vendor/three.module.js';
 
 import { Input } from './engine/input.js';
 import {
-  TouchControls, touchAvailable, useTouchPrompts, ctrl, pressWord, enterFullscreen,
+  TouchControls, touchAvailable, useTouchPrompts, ctrl, pressWord, enterFullscreen, pageZoom,
 } from './engine/touch.js';
+import { findAssistTarget, assistLook } from './engine/aimassist.js';
 import { loadBindings } from './engine/bindings.js';
 import { Settings } from './ui/settings.js';
 import { AudioSystem } from './engine/audio.js';
@@ -95,7 +96,7 @@ import { previewFinish } from './ui/skinpreview.js';
 import { AccountUI } from './ui/account.js';
 import { LegalGate } from './ui/legal.js';
 import { readPreference, writePreference } from './ui/preferences.js';
-import { applySettingsTo } from './ui/gamesettings.js';
+import { applySettingsTo, getSetting, onSettingChange } from './ui/gamesettings.js';
 import { initScreens, wireCopyButtons } from './ui/screens.js';
 import { HowToPlay } from './ui/onboarding.js';
 import { LoadingScreen } from './ui/loading.js';
@@ -338,7 +339,17 @@ class Game {
       this.viewmodel.applyCamo(this.progress.data.camo);
     }
 
-    window.addEventListener('resize', () => this._resize());
+    // Rotating a phone or sliding the browser bar fires a burst of resizes, and
+    // each one reallocates every render target. Take one per frame, and look
+    // again shortly after a rotation: iOS reports the old size at first.
+    let queued = false;
+    const resize = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; this._resize(); });
+    };
+    window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', () => { resize(); setTimeout(resize, 350); });
     this._resize();
   }
 
@@ -1299,8 +1310,21 @@ class Game {
     };
   }
 
-  _resize() {
+  _resize(force = false) {
+    // A pinch-zoomed page reports the zoomed-in window as its size on iOS.
+    // Rendering at that size is what broke the picture; wait for 1:1.
+    if (pageZoom() > 1.01 && this._size && !force) return;
     const w = window.innerWidth, h = window.innerHeight;
+    if (!(w > 0 && h > 0)) return;
+    if (!force && this._size?.w === w && this._size?.h === h) return;
+    this._size = { w, h };
+    // The pixel budget depends on the shape of the window.
+    const ratio = this.graphics?.pixelRatio();
+    if (ratio && Math.abs(ratio - this.pixelRatio) > 1e-3) {
+      this.pixelRatio = ratio;
+      this.renderer.setPixelRatio(ratio);
+      this.composer?.setPixelRatio(ratio);
+    }
     this.renderer.setSize(w, h);
     this.composer?.setSize(w, h);
     this.camera.aspect = w / h;
@@ -1668,6 +1692,52 @@ class Game {
     this.touch.onPause = () => {
       if (this.state === STATE.PLAYING) this.pause();
     };
+    // Changing guns always lowers the sights: a latched AIM that carried over
+    // to the next gun looked like the view had zoomed in by itself.
+    const drawing = (fn) => (...args) => {
+      if (this.state !== STATE.PLAYING || this.travel?.piloting) return;
+      this.touch.setAim(false);
+      fn(...args);
+    };
+    this.touch.onSwap = drawing(() => this.weapons.cycle(1));
+    this.touch.onSlot = drawing((slot) => {
+      // Tapping the gun already in hand reloads it.
+      if (this.weapons.current.slot === slot) this.weapons.startReload();
+      else this.weapons.selectSlot(slot);
+    });
+    this.touch.canAim = () => this.weapons.canAds;
+
+    const configure = () => {
+      this.touch.configure({
+        aimMode: getSetting('uu.touch.aim'),
+        size: getSetting('uu.touch.size'),
+        leftFire: getSetting('uu.touch.leftFire') === '1',
+      });
+      this._aimAssist = getSetting('uu.touch.assist') === '1';
+      this._adsLook = getSetting('uu.touch.adsSensitivity');
+    };
+    configure();
+    onSettingChange((key) => { if (key?.startsWith('uu.touch.')) configure(); });
+
+    // Taking a call or switching apps must not leave the horde chewing on a
+    // player who is not there. The desktop gets this from losing pointer lock.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === STATE.PLAYING && !this.shop.isOpen) this.pause();
+    });
+  }
+
+  /** Thumb look: the aimed sensitivity, then aim assist. */
+  _touchLook(dx, dy, dt) {
+    const k = 1 + ((this._adsLook ?? 1) - 1) * this.weapons.adsT;
+    const look = { dx: dx * k, dy: dy * k };
+    if (!this._aimAssist || this.travel?.inSpace || this.weapons.def.portal) return look;
+    const p = this.player;
+    const target = findAssistTarget(
+      { x: p.pos.x, y: p.eyeY, z: p.pos.z, yaw: p.yaw, pitch: p.pitch },
+      this.enemies,
+      (...ray) => this.world.lineOfSight(...ray),
+    );
+    return assistLook(look, target, dt, this.weapons.adsT > 0.3 || this.input.actionDown('fire'));
   }
 
   /** Regenerate terrain for a new seed and rebuild everything drawn from it. */
@@ -4609,7 +4679,10 @@ class Game {
       const ls = this.weapons.lookScale;
       if (this.player.alive
         && !this.spinningCat?.focusPlayer(this.player, frameDt)) {
-        this.player.applyLook(look.dx * ls, look.dy * ls);
+        const turn = this.touch
+          ? this._touchLook(look.dx * ls, look.dy * ls, frameDt)
+          : { dx: look.dx * ls, dy: look.dy * ls };
+        this.player.applyLook(turn.dx, turn.dy);
       }
       const hearing = this.player.getLookDir({});
       this.audio.setListener(
@@ -4931,7 +5004,7 @@ class Game {
     const breakOpen = this.waveBreak > 0 && !this.shop.isOpen;
     const travelPrompt = this.travel?.prompt(this.player);
     const ladderPrompt = this._ladderPrompt();
-    this.hud.setPrompt(lostPointer
+    const prompt = (lostPointer
       ? 'CLICK TO RESUME LOOKING'
       : travelPrompt
         ? travelPrompt
@@ -4951,6 +5024,12 @@ class Game {
           ?? (this.importantButton?.targetedBy(this.player, this.world)
             ? `${pressWord()} ${ctrl('interact')} — PRIORITY OVERRIDE`
             : '')));
+    this.hud.setPrompt(prompt);
+    this.touch?.setContext({
+      prompt,
+      armoury: this.waveBreak > 0 || !!this.session?.isFFA,
+      snap: this.snapArmed,
+    });
 
     const full = this.collectedStones.size === STONES.length;
     this.hud.setGauntlet(this.collectedStones,

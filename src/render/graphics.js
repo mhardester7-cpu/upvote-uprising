@@ -9,11 +9,14 @@
 import * as THREE from '../../vendor/three.module.js';
 import {
   PRESETS, GRAPHICS_PREFERENCE, normaliseSetting, resolveQuality, deviceInfo,
-  AutoGovernor, stepDown,
+  AutoGovernor, ResolutionScaler, stepDown, presetForDevice, pixelRatioFor,
 } from './quality.js';
 import { setCloudQuality } from './sky.js';
 import { setTextureAnisotropy } from './texturequality.js';
 import { setSurfaceDetail } from './surfacepatch.js';
+
+/** Radius sky.js builds the dome at. */
+const SKY_RADIUS = 600;
 
 const TEXTURE_SLOTS = [
   'map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap',
@@ -58,8 +61,10 @@ export class GraphicsQuality {
     this.setting = normaliseSetting(setting);
     this.info = deviceInfo(game.renderer);
     this.level = resolveQuality(this.setting, this.info);
-    this.preset = PRESETS[this.level];
+    this.mobile = !!(this.info.mobile || this.info.touch);
+    this.preset = presetForDevice(this.level, this.mobile);
     this.governor = new AutoGovernor();
+    this.scaler = new ResolutionScaler();
     this.maxAnisotropy = game.renderer.capabilities.getMaxAnisotropy?.() || 1;
     setTextureAnisotropy(Math.min(this.preset.anisotropy, this.maxAnisotropy));
     this._onSettings = (event) => {
@@ -74,6 +79,7 @@ export class GraphicsQuality {
   set(setting) {
     this.setting = normaliseSetting(setting);
     this.governor = new AutoGovernor();
+    this.scaler = new ResolutionScaler();
     this.apply(resolveQuality(this.setting, this.info));
   }
 
@@ -82,6 +88,12 @@ export class GraphicsQuality {
    * level down (at most twice). Allocation-free.
    */
   sample(frameMs) {
+    // Phones trade resolution first, on every setting: a chosen preset is a
+    // choice of look, and no look survives 20 fps on a touch screen.
+    if (this.mobile) {
+      if (this.scaler.sample(frameMs)) this._applyResolution();
+      if (!this.scaler.spent || this.scaler.capped) return;
+    }
     if (this.setting !== 'auto') return;
     if (this.governor.sample(frameMs) && this.level !== 'low') {
       const next = stepDown(this.level);
@@ -90,18 +102,36 @@ export class GraphicsQuality {
     }
   }
 
+  /** Resize the frame to the preset, the device and the adaptive scale. */
+  _applyResolution() {
+    const g = this.game;
+    g.pixelRatio = this.pixelRatio();
+    g.renderer.setPixelRatio(g.pixelRatio);
+    g.composer?.setPixelRatio(g.pixelRatio);
+    g._resize?.(true);
+  }
+
+  /** The ratio to render at for the current viewport. */
+  pixelRatio() {
+    if (typeof window === 'undefined') return 1;
+    const dpr = window.devicePixelRatio || 1;
+    if (this.mobile) {
+      return pixelRatioFor(this.preset, dpr, window.innerWidth, window.innerHeight) * this.scaler.scale;
+    }
+    return Math.min(dpr, this.preset.pixelRatioCap, this.game.webkitCompatibility ? 1.25 : Infinity);
+  }
+
   /** Apply a concrete level. `initial` skips work that only matters live. */
   apply(level, { initial = false } = {}) {
     const g = this.game;
-    const p = PRESETS[level] ?? PRESETS.high;
+    const p = presetForDevice(level, this.mobile);
     const prev = initial ? null : this.preset;
     this.level = level in PRESETS ? level : 'high';
     this.preset = p;
     let recompile = false;
 
     // ---- resolution ----------------------------------------------------
-    const dpr = typeof window === 'undefined' ? 1 : (window.devicePixelRatio || 1);
-    const pixelRatio = Math.min(dpr, p.pixelRatioCap, g.webkitCompatibility ? 1.25 : Infinity);
+    const pixelRatio = this.pixelRatio();
     const ratioChanged = pixelRatio !== g.pixelRatio;
     g.pixelRatio = pixelRatio;
     g.renderer.setPixelRatio(pixelRatio);
@@ -122,7 +152,7 @@ export class GraphicsQuality {
         }
       }
     }
-    if (ratioChanged && !initial) g._resize?.();
+    if (ratioChanged && !initial) g._resize?.(true);
 
     // ---- sun shadow -------------------------------------------------------
     const sun = g.sun;
@@ -171,6 +201,10 @@ export class GraphicsQuality {
       g.camera.far = p.drawDistance;
       g.camera.updateProjectionMatrix();
     }
+    // The dome has to fit inside the far plane. At its built size (600 m) a
+    // shorter draw distance cut a black hole through the middle of the sky.
+    // It writes no depth and follows the camera, so its size is invisible.
+    g.sky?.scale.setScalar(Math.min(SKY_RADIUS, p.drawDistance * 0.9));
     setCloudQuality(p.cloudOctaves);
 
     // ---- effects --------------------------------------------------------

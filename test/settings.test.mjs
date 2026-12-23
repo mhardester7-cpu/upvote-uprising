@@ -38,7 +38,8 @@ function installBrowser() {
 test('the settings table covers exactly the shared contract keys', () => {
   assert.deepEqual(Object.keys(SETTINGS).sort(), [
     'uu.fov', 'uu.graphics', 'uu.hudScale', 'uu.reducedMotion', 'uu.sensitivity',
-    'uu.showFps', 'uu.volume.master', 'uu.volume.music', 'uu.volume.sfx',
+    'uu.showFps',
+    'uu.touch.adsSensitivity', 'uu.touch.aim', 'uu.touch.assist', 'uu.touch.leftFire', 'uu.touch.size', 'uu.volume.master', 'uu.volume.music', 'uu.volume.sfx',
   ]);
   assert.deepEqual(GRAPHICS_PRESETS, ['auto', 'low', 'medium', 'high', 'ultra']);
   assert.equal(SETTINGS['uu.fov'].def, DEFAULT_FOV);

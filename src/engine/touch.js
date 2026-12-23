@@ -89,6 +89,26 @@ export function toggleFullscreen() {
 
 let gesturesLocked = false;
 
+const VIEWPORT = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+
+/** How far the page itself is pinch-zoomed (1 = not at all). */
+export function pageZoom() { return globalThis.visualViewport?.scale || 1; }
+
+/**
+ * Put a zoomed page back to 1:1.
+ *
+ * iOS can still zoom a page before our listeners exist, when a field takes
+ * focus, or through its accessibility zoom. Rewriting the viewport tag makes
+ * WebKit re-clamp the scale to maximum-scale.
+ */
+export function resetPageZoom() {
+  const meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) return;
+  meta.setAttribute('content', VIEWPORT.replace('maximum-scale=1', 'maximum-scale=1.001'));
+  requestAnimationFrame(() => meta.setAttribute('content', VIEWPORT));
+  window.scrollTo(0, 0);
+}
+
 /**
  * Stop the page itself zooming and scrolling under the controls.
  *
@@ -96,12 +116,17 @@ let gesturesLocked = false;
  * deliberately ignored it since iOS 10, so a two-finger aim pinch-zooms the
  * whole page and the HUD ends up half off-screen. Safari's own non-standard
  * gesture events are the only hook that stops it, and double-tap zoom needs
- * the CSS touch-action rule in index.html alongside this.
+ * the CSS touch-action rule in base.css alongside this.
+ *
+ * The lock must never be a trap. If the page is already zoomed, blocking the
+ * pinch would block the way back out too, so gestures are let through until
+ * the scale is 1 again -- and resetPageZoom() gets it there without them.
  */
 export function lockGestures() {
   if (gesturesLocked) return;
   gesturesLocked = true;
-  const stop = (e) => e.preventDefault();
+  const zoomed = () => pageZoom() > 1.01;
+  const stop = (e) => { if (!zoomed()) e.preventDefault(); };
   for (const t of ['gesturestart', 'gesturechange', 'gestureend']) {
     document.addEventListener(t, stop, { passive: false });
   }
@@ -109,7 +134,7 @@ export function lockGestures() {
     if (!e.cancelable) return;
     // Two fingers is an aim-plus-move, never a page gesture -- block it even
     // over a panel, since nothing in this game wants a pinch.
-    if (e.touches.length > 1) { e.preventDefault(); return; }
+    if (e.touches.length > 1) { stop(e); return; }
     // One finger over a menu or the armoury has to keep scrolling: the shop
     // list is taller than a phone in landscape, and killing its scroll would
     // trade a zoom bug for an unreachable bottom half of the armoury.
@@ -118,6 +143,17 @@ export function lockGestures() {
     // rubber-band showing the page edges mid-fight.
     e.preventDefault();
   }, { passive: false });
+
+  let timer = 0;
+  const heal = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (zoomed()) resetPageZoom(); }, 250);
+  };
+  globalThis.visualViewport?.addEventListener('resize', heal);
+  // The keyboard scrolls the page to show the field and does not always put
+  // it back, leaving the whole game shifted up.
+  document.addEventListener('focusout', () => { window.scrollTo(0, 0); heal(); });
+  heal();
 }
 
 // ------------------------------------------------------------ prompt naming
@@ -127,7 +163,7 @@ let touchPrompts = false;
 /** Switch player-facing prompts over to naming buttons instead of keys. */
 export function useTouchPrompts(on) { touchPrompts = on; }
 
-const BTN_NAME = { interact: 'USE', reload: 'RLD', snap: 'SNAP', armoury: 'ARM' };
+const BTN_NAME = { interact: 'USE', reload: 'RELOAD', snap: 'SNAP', armoury: 'ARM' };
 
 /**
  * What to call a control in text the player reads, given an action.
@@ -166,13 +202,40 @@ function capture(el, pointerId) {
 }
 
 /** Look sensitivity relative to the mouse, per pixel dragged. */
-const LOOK_SCALE = 2.6;
+const LOOK_SCALE = 2.4;
+
+/**
+ * Swipe acceleration: a slow drag is damped for fine aim, a flick is boosted
+ * so turning round does not take three swipes.
+ * @param {number} speed CSS pixels per millisecond
+ */
+export function lookGain(speed) {
+  return Math.min(1.7, 0.8 + Math.max(0, speed) * 0.45);
+}
 
 /** Radius in CSS pixels at which the movement stick reads full deflection. */
-const STICK_RADIUS = 58;
+const STICK_RADIUS = 52;
+
+/** Travel below this is a resting thumb, not a step. */
+const STICK_DEADZONE = 0.12;
 
 /** Stick deflection past which a forward push counts as a sprint. */
 const SPRINT_AT = 0.88;
+
+/** Push this many radii up and let go, and the run carries on by itself. */
+const SPRINT_LOCK_AT = 1.75;
+
+/** Raw stick offset (in radii) to a movement vector and sprint state. */
+export function readStick(dx, dy) {
+  const len = Math.hypot(dx, dy);
+  if (len < STICK_DEADZONE) return { x: 0, z: 0, sprint: false, lock: false };
+  const k = len > 1 ? 1 / len : 1;
+  const x = dx * k, z = dy * k;
+  // Sprint is a full forward push rather than a separate button: it matches
+  // what the stick is already saying.
+  const sprint = len > SPRINT_AT && z < -0.5;
+  return { x, z, sprint, lock: sprint && dy < -SPRINT_LOCK_AT && Math.abs(dx) < 1 };
+}
 
 /**
  * Whether to drive the game with touch controls.
@@ -193,30 +256,29 @@ export function touchAvailable() {
 }
 
 /**
- * Buttons, as [data-action, what it synthesises].
+ * Buttons, by data-action.
  *
- * `hold` entries stay down until the finger lifts, because the game reads them
- * with isDown/isMouseDown -- automatic fire and jump both need the continuous
- * state. `tap` entries are edge triggered through wasPressed, so they are added
- * once on touchdown and endTick() clears them.
+ * `hold` stays down until the finger lifts, because the game reads it with
+ * isDown/isMouseDown -- automatic fire and jump both need continuous state.
+ * `tap` is edge triggered through wasPressed. `call` has no binding to
+ * synthesise and calls straight out. `look` buttons double as a look surface:
+ * a phone has two thumbs, and this is what lets the right one shoot, jump or
+ * raise the sights and keep turning without lifting.
+ *
+ * Bound entries name an *action*, not a key, and resolve through bindings.js at
+ * press time, so rebinding on a keyboard cannot break a touch button.
  */
 const BUTTONS = {
-  // aimWhileHeld: sliding off FIRE keeps firing and starts aiming, which is the
-  // only way two thumbs cover move, look and shoot at the same time.
-  fire: { kind: 'hold', action: 'fire', aimWhileHeld: true },
-  ads: { kind: 'toggle', action: 'ads' },
-  // These name an *action*, not a key, and resolve through bindings.js at press
-  // time. Synthesising the literal code would quietly break every touch button
-  // the moment someone rebound the same action on a keyboard.
-  jump: { kind: 'hold', action: 'jump' },
+  fire: { kind: 'hold', action: 'fire', look: true },
+  ads: { kind: 'aim', action: 'ads', look: true },
+  jump: { kind: 'hold', action: 'jump', look: true },
   reload: { kind: 'tap', action: 'reload' },
   interact: { kind: 'tap', action: 'interact' },
-  swap: { kind: 'tap', action: 'lastWeapon' },
   snap: { kind: 'tap', action: 'snap' },
   armoury: { kind: 'tap', action: 'armoury' },
-  // These two have no key to synthesise -- on desktop pause is the browser
-  // releasing pointer lock, and fullscreen is the browser's own chrome -- so
-  // they call straight out instead.
+  // Not lastWeapon: that flips between two guns, which on a phone -- with no
+  // number row -- left everything else you had found out of reach.
+  swap: { kind: 'call', fn: 'onSwap' },
   pause: { kind: 'call', fn: 'onPause' },
   fullscreen: { kind: 'call', fn: 'onFullscreen' },
 };
@@ -230,29 +292,51 @@ export class TouchControls {
     this.input = input;
     this.root = root;
 
-    /** Set by the game: called when the pause button is tapped. */
+    /** Hooks set by the game. */
     this.onPause = null;
-    /** Tapped fullscreen. Runs inside the gesture, which the API requires. */
+    this.onSwap = null;
+    /** A weapon chip was tapped: (slot number). */
+    this.onSlot = null;
+    /** Whether the held weapon has sights; if not, AIM is a plain press. */
+    this.canAim = () => true;
+    /** Runs inside the gesture, which the fullscreen API requires. */
     this.onFullscreen = () => toggleFullscreen();
+
+    /** 'tap' latches the sights, 'hold' keeps them up while pressed. */
+    this.aimMode = 'tap';
 
     this.visible = true;      // matches the class removed at the end of setup
     this.stickId = null;      // pointerId currently driving movement
     this.lookId = null;       // pointerId currently driving look
     this.stickOrigin = { x: 0, y: 0 };
-    this.lookLast = { x: 0, y: 0 };
     this.adsOn = false;
+    this.sprintLocked = false;
+    /** Last position and time of every pointer that is turning the view. */
+    this.looks = new Map();
+    /** pointerId -> { el, spec, code } for every button held right now. */
+    this.held = new Map();
 
     this.pad = root.querySelector('[data-stick-pad]');
     this.nub = root.querySelector('[data-stick-nub]');
-    this.stickZone = root.querySelector('[data-zone="move"]');
-    this.lookZone = root.querySelector('[data-zone="look"]');
+    this.hudRoot = document.getElementById('hud');
+    this.buttons = {};
+    for (const el of root.querySelectorAll('[data-action]')) {
+      (this.buttons[el.dataset.action] ??= []).push(el);
+      this._bindButton(el);
+    }
+    this._bindZone(root.querySelector('[data-zone="move"]'), 'stick');
+    this._bindZone(root.querySelector('[data-zone="look"]'), 'look');
 
-    this._bindZone(this.stickZone, 'stick');
-    this._bindZone(this.lookZone, 'look');
-    for (const el of root.querySelectorAll('[data-action]')) this._bindButton(el);
+    // One set of window listeners for every finger. Element listeners go quiet
+    // the moment a thumb slides off, or the element is hidden under it, and a
+    // release that is never heard leaves a control stuck for good.
+    window.addEventListener('pointermove', (e) => this._move(e));
+    window.addEventListener('pointerup', (e) => this._end(e.pointerId));
+    window.addEventListener('pointercancel', (e) => this._end(e.pointerId));
+    // Whatever wipes the input state -- a blur, a pause -- has to let go of the
+    // buttons too, or AIM stays lit with the sights down.
+    input.onClear = () => this.releaseAll();
 
-    // Pinch, double-tap zoom and pull-to-refresh all have to go before the
-    // first drag, or an aim gesture resizes the page instead of turning.
     lockGestures();
 
     // Only show the fullscreen button where it can do something. On an iPhone
@@ -263,16 +347,43 @@ export class TouchControls {
     root.classList.remove('hidden');
   }
 
+  // --------------------------------------------------------- binding codes
+
+  /** Push an action's current binding into the input. Returns the code. */
+  _engage(action, edge) {
+    const code = boundKey(action);
+    const mb = mouseButtonOf(code);
+    if (mb !== null) {
+      this.input.mouseButtons.add(mb);
+      if (edge) this.input.mousePressed.add(mb);
+    } else if (code) {
+      this.input.keys.add(code);
+      if (edge) this.input.pressed.add(code);
+    }
+    return code;
+  }
+
+  /** Release exactly the code _engage returned, even if it was rebound since. */
+  _disengage(code) {
+    if (!code) return;
+    // Two FIRE buttons share one binding: the other may still be held.
+    for (const h of this.held.values()) if (h.code === code) return;
+    const mb = mouseButtonOf(code);
+    if (mb !== null) this.input.mouseButtons.delete(mb);
+    else this.input.keys.delete(code);
+  }
+
   // ------------------------------------------------------------------ zones
 
   _bindZone(el, which) {
-    if (!el) return;
-
-    el.addEventListener('pointerdown', (e) => {
+    el?.addEventListener('pointerdown', (e) => {
       // Suppresses the synthetic mouse events that would otherwise follow.
       e.preventDefault();
-      if (which === 'stick') {
-        if (this.stickId !== null) return;
+      // The HUD sits beneath this layer, so its tappable parts are found by
+      // position rather than by receiving the event.
+      if (this._tapHud(e.clientX, e.clientY)) return;
+      if (which === 'stick' && this.stickId === null) {
+        this._unlockSprint();
         this.stickId = e.pointerId;
         // A floating origin -- wherever the thumb lands becomes centre -- is
         // far more forgiving than a fixed pad, because a thumb reaching for a
@@ -281,41 +392,77 @@ export class TouchControls {
         this.stickOrigin.y = e.clientY;
         this._showPad(e.clientX, e.clientY);
         this._moveStick(e.clientX, e.clientY);
-      } else {
-        if (this.lookId !== null) return;
+      } else if (which === 'look' && this.lookId === null) {
         this.lookId = e.pointerId;
-        this.lookLast.x = e.clientX;
-        this.lookLast.y = e.clientY;
+        this._startLook(e);
+      } else {
+        return;
       }
       capture(el, e.pointerId);
     });
-
-    el.addEventListener('pointermove', (e) => {
-      if (which === 'stick' && e.pointerId === this.stickId) {
-        e.preventDefault();
-        this._moveStick(e.clientX, e.clientY);
-      } else if (which === 'look' && e.pointerId === this.lookId) {
-        e.preventDefault();
-        // Straight into the accumulators consumeLook() drains, so touch look
-        // runs through the same sensitivity and ADS scaling as the mouse.
-        this.input.mouseDX += (e.clientX - this.lookLast.x) * LOOK_SCALE;
-        this.input.mouseDY += (e.clientY - this.lookLast.y) * LOOK_SCALE;
-        this.lookLast.x = e.clientX;
-        this.lookLast.y = e.clientY;
-      }
-    });
-
-    const end = (e) => {
-      if (which === 'stick' && e.pointerId === this.stickId) {
-        this.stickId = null;
-        this._releaseStick();
-      } else if (which === 'look' && e.pointerId === this.lookId) {
-        this.lookId = null;
-      }
-    };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
   }
+
+  /** Weapon chips and the action prompt. Returns true when one took the tap. */
+  _tapHud(x, y) {
+    const hit = (el, pad) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && x >= r.left - pad && x <= r.right + pad
+        && y >= r.top - pad && y <= r.bottom + pad;
+    };
+    for (const chip of this.hudRoot?.querySelectorAll('.wep[data-slot]') ?? []) {
+      if (hit(chip, 3)) { this.onSlot?.(Number(chip.dataset.slot)); return true; }
+    }
+    const prompt = this.promptAction && document.getElementById('prompt');
+    if (prompt && hit(prompt, 6)) {
+      const code = this._engage(this.promptAction, true);
+      this._disengage(code);
+      return true;
+    }
+    return false;
+  }
+
+  _startLook(e) {
+    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp });
+  }
+
+  _move(e) {
+    if (e.pointerId === this.stickId) {
+      this._moveStick(e.clientX, e.clientY);
+      return;
+    }
+    const last = this.looks.get(e.pointerId);
+    if (!last) return;
+    // Straight into the accumulators consumeLook() drains, so touch look runs
+    // through the same sensitivity and ADS scaling as the mouse.
+    const dx = e.clientX - last.x, dy = e.clientY - last.y;
+    const ms = Math.max(4, e.timeStamp - last.t);
+    const k = LOOK_SCALE * lookGain(Math.hypot(dx, dy) / ms);
+    this.input.mouseDX += dx * k;
+    this.input.mouseDY += dy * k;
+    last.x = e.clientX; last.y = e.clientY; last.t = e.timeStamp;
+  }
+
+  _end(id) {
+    this.looks.delete(id);
+    if (id === this.lookId) this.lookId = null;
+    if (id === this.stickId) {
+      this.stickId = null;
+      if (this.sprintLocked) this._holdSprint();
+      else this._releaseStick();
+    }
+    const h = this.held.get(id);
+    if (!h) return;
+    this.held.delete(id);
+    if (![...this.held.values()].some((o) => o.el === h.el)) h.el.classList.remove('down');
+    if (h.spec.kind === 'aim') {
+      if (this.aimMode === 'hold') this.setAim(false);
+      if (h.code) this._disengage(h.code);
+    } else {
+      this._disengage(h.code);
+    }
+  }
+
+  // ------------------------------------------------------------------ stick
 
   _showPad(x, y) {
     if (!this.pad) return;
@@ -325,36 +472,58 @@ export class TouchControls {
   }
 
   _moveStick(x, y) {
-    let dx = (x - this.stickOrigin.x) / STICK_RADIUS;
-    let dy = (y - this.stickOrigin.y) / STICK_RADIUS;
-    const len = Math.hypot(dx, dy);
-    if (len > 1) { dx /= len; dy /= len; }
+    const rx = (x - this.stickOrigin.x) / STICK_RADIUS;
+    const ry = (y - this.stickOrigin.y) / STICK_RADIUS;
+    const s = readStick(rx, ry);
+    // Screen down is +y and the player's forward is -z, so dy maps to z as is.
+    this.input.moveAxis = { x: s.x, z: s.z };
+    this._sprint(s.sprint);
+    this.sprintLocked = s.lock;
+    this.pad?.classList.toggle('sprint', s.sprint);
+    this.pad?.classList.toggle('locked', s.lock);
+    const len = Math.max(1, Math.hypot(rx, ry));
+    this._setNub((rx / len) * STICK_RADIUS, (ry / len) * STICK_RADIUS);
+  }
 
-    // Screen down is +y, and the player's forward is -z, so dy maps to iz
-    // directly: pushing up the screen gives a negative iz, same as KeyW.
-    this.input.moveAxis = { x: dx, z: dy };
+  _setNub(x, y) {
+    if (this.nub) this.nub.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+  }
 
-    // Sprint is a full forward push rather than a separate button. One less
-    // thing under the thumb, and it matches what the stick is already saying.
-    const sprinting = len > SPRINT_AT && dy < -0.5;
-    const sprintKey = boundKey('sprint');
-    if (sprintKey) {
-      if (sprinting) this.input.keys.add(sprintKey);
-      else this.input.keys.delete(sprintKey);
-    }
+  _sprint(on) {
+    const code = boundKey('sprint');
+    if (!code) return;
+    if (on) this.input.keys.add(code); else this.input.keys.delete(code);
+  }
 
-    if (this.nub) {
-      this.nub.style.transform =
-        `translate(-50%, -50%) translate(${dx * STICK_RADIUS}px, ${dy * STICK_RADIUS}px)`;
-    }
+  /** The thumb has gone but the run goes on, straight ahead. */
+  _holdSprint() {
+    this.input.moveAxis = { x: 0, z: -1 };
+    this._sprint(true);
+    this._restPad();
+    this.pad?.classList.add('sprint', 'locked');
+    this._setNub(0, -STICK_RADIUS);
+  }
+
+  _unlockSprint() {
+    if (!this.sprintLocked) return;
+    this.sprintLocked = false;
+    this._releaseStick();
+  }
+
+  /** Back to the painted rest position, which the stylesheet owns. */
+  _restPad() {
+    if (!this.pad) return;
+    this.pad.style.left = this.pad.style.top = '';
+    this.pad.classList.remove('live');
   }
 
   _releaseStick() {
+    this.sprintLocked = false;
     this.input.moveAxis = null;
-    const sprintKey = boundKey('sprint');
-    if (sprintKey) this.input.keys.delete(sprintKey);
-    this.pad?.classList.remove('live');
-    if (this.nub) this.nub.style.transform = 'translate(-50%, -50%)';
+    this._sprint(false);
+    this._restPad();
+    this.pad?.classList.remove('sprint', 'locked');
+    this._setNub(0, 0);
   }
 
   // ---------------------------------------------------------------- buttons
@@ -362,129 +531,87 @@ export class TouchControls {
   _bindButton(el) {
     const spec = BUTTONS[el.dataset.action];
     if (!spec) return;
-
-    // The pointer currently holding this button, or null. Release and move are
-    // matched against it and bound on the window rather than the element,
-    // because a thumb that slides off the button must keep driving it -- see
-    // aimWhileHeld below. Element-bound listeners stop firing the moment the
-    // pointer leaves, and pointerleave-as-release actively fights that.
-    let heldBy = null;
-    let lastX = 0, lastY = 0;
-    // Resolved once on press and remembered, so a release always clears exactly
-    // what the press set even if the binding moved in between. A binding may be
-    // either kind of code, so both slots exist and exactly one is ever filled.
-    let heldCode = null;      // a KeyboardEvent.code
-    let heldMouse = null;     // a mouse button index
-
-    /**
-     * Push the action's current binding into whichever input set holds that kind
-     * of code. Fire and aim are bindable now, so a touch button cannot assume it
-     * is synthesising a mouse button any more than it can assume a key.
-     */
-    const engage = (edge) => {
-      const code = boundKey(spec.action);
-      const mb = mouseButtonOf(code);
-      if (mb !== null) {
-        heldMouse = mb;
-        this.input.mouseButtons.add(mb);
-        if (edge) this.input.mousePressed.add(mb);
-      } else if (code) {
-        heldCode = code;
-        this.input.keys.add(code);
-        if (edge) this.input.pressed.add(code);
-      }
-    };
-
-    const disengage = () => {
-      if (heldMouse !== null) { this.input.mouseButtons.delete(heldMouse); heldMouse = null; }
-      if (heldCode) { this.input.keys.delete(heldCode); heldCode = null; }
-    };
-
-    const press = (e) => {
-      if (heldBy !== null) return;
-      heldBy = e.pointerId;
-      lastX = e.clientX;
-      lastY = e.clientY;
+    el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      // A press we never heard the end of must not leave the button dead.
+      this._end(e.pointerId);
       el.classList.add('down');
-
+      const h = { el, spec, code: null };
+      if (spec.look) this._startLook(e);
       if (spec.kind === 'call') {
         this[spec.fn]?.();
-      } else if (spec.kind === 'toggle') {
-        this.adsOn = !this.adsOn;
-        el.classList.toggle('latched', this.adsOn);
-        if (this.adsOn) engage(false); else disengage();
+      } else if (spec.kind === 'aim') {
+        // The portal gun has no sights; its AIM is the second portal, which
+        // the game reads as a press.
+        if (!this.canAim()) h.code = this._engage(spec.action, true);
+        else this.setAim(this.aimMode === 'hold' ? true : !this.adsOn);
       } else {
-        engage(true);
+        if (el.dataset.action === 'reload') this.setAim(false);
+        h.code = this._engage(spec.action, true);
       }
-
-      // Capture last, and never let it break the press. setPointerCapture
-      // throws outright if the pointer is not currently active -- and it was
-      // doing exactly that ahead of the synthesis above, which meant a throw
-      // here swallowed the input entirely and the button did nothing at all.
-      // The capture is a convenience (it keeps the release on this element when
-      // the thumb slides off); the input is the point.
+      this.held.set(e.pointerId, h);
+      // Last, and never load-bearing: it throws if the pointer is not active.
       capture(el, e.pointerId);
-    };
-
-    const release = (e) => {
-      if (e && heldBy !== e.pointerId) return;
-      heldBy = null;
-      el.classList.remove('down');
-      // A toggle keeps its state; a hold drops it. Taps drop the continuous
-      // half too -- the edge was already banked in `pressed` on the way down.
-      if (spec.kind === 'toggle') return;
-      disengage();
-    };
-
-    // Aim out of the button itself.
-    //
-    // A phone has two thumbs and this needs three inputs at once: move, look,
-    // and fire. Left thumb owns the stick, right thumb owns FIRE, and there is
-    // nothing left to drag the look zone with -- so holding fire meant standing
-    // still or aiming, never both. Letting the held button double as a look
-    // surface gives the right thumb both jobs: press to fire, then keep sliding
-    // to aim, with the shot never interrupted.
-    const move = (e) => {
-      if (heldBy !== e.pointerId || !spec.aimWhileHeld) return;
-      this.input.mouseDX += (e.clientX - lastX) * LOOK_SCALE;
-      this.input.mouseDY += (e.clientY - lastY) * LOOK_SCALE;
-      lastX = e.clientX;
-      lastY = e.clientY;
-    };
-
-    el.addEventListener('pointerdown', press);
-    // Window-level, so a thumb that has slid off the button still reports.
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', release);
-    window.addEventListener('pointercancel', release);
+    });
   }
 
-  /** Drop ADS, so it cannot stay latched across a death or a menu. */
-  resetAds() {
-    if (!this.adsOn) return;
-    this.adsOn = false;
-    const code = boundKey('ads');
-    const mb = mouseButtonOf(code);
-    if (mb !== null) this.input.mouseButtons.delete(mb);
-    else if (code) this.input.keys.delete(code);
-    for (const el of this.root.querySelectorAll('[data-action="ads"]')) {
-      el.classList.remove('latched', 'down');
-    }
+  /** Raise or lower the sights, and keep the button's light honest. */
+  setAim(on) {
+    if (on === this.adsOn) return;
+    this.adsOn = on;
+    if (on) this._adsCode = this._engage('ads', false);
+    else { this._disengage(this._adsCode); this._adsCode = null; }
+    for (const el of this.buttons.ads ?? []) el.classList.toggle('latched', on);
+  }
+
+  /** Let go of everything: pause, death, blur, a menu opening. */
+  releaseAll() {
+    const ids = [...this.held.keys()];
+    this.sprintLocked = false;
+    for (const id of ids) this._end(id);
+    this.stickId = this.lookId = null;
+    this.looks.clear();
+    this._releaseStick();
+    this.setAim(false);
+  }
+
+  /**
+   * Light the buttons that do something right now and tuck away the ones that
+   * cannot. Called every frame; touches the DOM only on a change.
+   *
+   * @param {{prompt:string, armoury:boolean, snap:boolean, aim:boolean}} c
+   */
+  setContext(c) {
+    const p = c.prompt ?? '';
+    this.promptAction = p.startsWith(`TAP ${BTN_NAME.interact} `) ? 'interact'
+      : p.startsWith(`TAP ${BTN_NAME.armoury} `) ? 'armoury' : null;
+    const key = `${this.promptAction}|${c.armoury}|${c.snap}`;
+    if (key === this._context) return;
+    this._context = key;
+    const set = (id, cls, on) => {
+      for (const el of this.buttons[id] ?? []) el.classList.toggle(cls, on);
+    };
+    set('interact', 'ready', this.promptAction === 'interact');
+    set('armoury', 'away', !c.armoury);
+    set('snap', 'away', !c.snap);
+  }
+
+  /** Apply the TOUCH settings. */
+  configure({ aimMode, size, leftFire } = {}) {
+    if (aimMode) { this.setAim(false); this.aimMode = aimMode; }
+    if (size) this.root.style.setProperty('--ts', String(size));
+    if (leftFire !== undefined) this.root.classList.toggle('no-left-fire', !leftFire);
   }
 
   /**
    * Show the pad and buttons only while a round is actually being played.
-   *
-   * Called every frame, so it early-returns on no change: releasing the stick
-   * and dropping ADS on every hidden frame would fight the player's thumb the
-   * moment the armoury closed.
+   * Called every frame, so it early-returns on no change.
    */
   setVisible(on) {
     if (on === this.visible) return;
     this.visible = on;
     this.root.classList.toggle('hidden', !on);
-    if (!on) { this._releaseStick(); this.resetAds(); }
+    if (!on) this.releaseAll();
   }
 }

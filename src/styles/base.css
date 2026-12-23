@@ -77,6 +77,15 @@ body {
   -webkit-user-select: none;
   cursor: default;
 }
+/* On a touch screen nothing may zoom the page, from the first painted frame:
+   the scripts that block a pinch take seconds to arrive, and a page zoomed
+   before then used to stay zoomed. Anything more specific can still narrow
+   this. Fields need 16px text or iOS zooms in when they take focus. */
+@media (pointer: coarse) {
+  * { touch-action: pan-x pan-y; }
+  html, body { position: fixed; inset: 0; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+  body .field { font-size: 16px; }
+}
 canvas { display: block; width: 100%; height: 100%; }
 /* The renderer is created before its model downloads finish. Keep its
    entire output out of the compositor until main.js has loaded and warmed
