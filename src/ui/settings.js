@@ -17,6 +17,7 @@ const $ = (id) => document.getElementById(id);
 /** Tabs, in order, and what each one holds. */
 export const SETTINGS_TABS = [
   { id: 'gameplay', label: 'GAMEPLAY' },
+  { id: 'touch', label: 'TOUCH', touchOnly: true },
   { id: 'graphics', label: 'GRAPHICS' },
   { id: 'audio', label: 'AUDIO' },
   { id: 'controls', label: 'CONTROLS' },
@@ -30,6 +31,13 @@ const ROWS = {
     { key: 'uu.fov', label: 'FIELD OF VIEW', hint: 'Wider shows more; narrower looks closer.', fmt: (v) => `${Math.round(v)}°` },
     { key: 'uu.hudScale', label: 'HUD SCALE', hint: 'Size of the in-game display.', fmt: (v) => `${Math.round(v * 100)}%` },
     { key: 'uu.showFps', label: 'SHOW FPS', hint: 'Frame-rate counter in the corner of the HUD.' },
+  ],
+  touch: [
+    { key: 'uu.touch.aim', label: 'AIM BUTTON', hint: 'Tap to raise and lower the sights, or hold.', names: { tap: 'TAP', hold: 'HOLD' } },
+    { key: 'uu.touch.adsSensitivity', label: 'AIMED SENSITIVITY', hint: 'Look speed while the sights are up.', fmt: (v) => `${v.toFixed(2)}x` },
+    { key: 'uu.touch.assist', label: 'AIM ASSIST', hint: 'Slows your aim over zombies and helps you stay on them.' },
+    { key: 'uu.touch.leftFire', label: 'LEFT FIRE BUTTON', hint: 'A second trigger for your left hand.' },
+    { key: 'uu.touch.size', label: 'BUTTON SIZE', hint: 'Bigger or smaller on-screen buttons.', fmt: pct },
   ],
   graphics: [
     { key: 'uu.graphics', label: 'QUALITY PRESET', hint: 'Auto picks a preset for this device. Lower presets run faster on laptops and phones.',
@@ -117,6 +125,11 @@ export class Settings {
     this.returnTo = returnTo;
     this._say('');
     this._build();
+    // Touch can be detected after this screen was built, so decide on opening.
+    const touch = document.body.classList.contains('touch');
+    for (const t of SETTINGS_TABS) {
+      if (t.touchOnly) this.tabButtons.get(t.id)?.toggleAttribute('hidden', !touch);
+    }
     if (tab) this.showTab(tab);
     for (const k of Object.keys(SETTINGS)) this._paint(k, getSetting(k));
     $(returnTo)?.classList.add('hidden');
@@ -155,9 +168,10 @@ export class Settings {
       b.addEventListener('keydown', (e) => {
         if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
         e.preventDefault();
-        const i = SETTINGS_TABS.findIndex((x) => x.id === this.tab);
-        const n = SETTINGS_TABS.length;
-        const next = SETTINGS_TABS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n].id;
+        const tabs = SETTINGS_TABS.filter((x) => !this.tabButtons.get(x.id).hidden);
+        const i = tabs.findIndex((x) => x.id === this.tab);
+        const n = tabs.length;
+        const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n].id;
         this.showTab(next);
         this.tabButtons.get(next)?.focus();
       });

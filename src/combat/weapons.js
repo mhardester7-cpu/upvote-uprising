@@ -1134,15 +1134,16 @@ export class WeaponSystem {
     return this.weapons.find((w) => w.slot === slot) ?? null;
   }
 
-  /** Scroll to the next owned weapon, skipping anything not picked up yet. */
+  /** Step to the next carried weapon in slot order, wrapping at the ends. */
   cycle(dir) {
-    const n = this.weapons.length;
-    const from = this.pendingIndex >= 0 ? this.pendingIndex : this.index;
-    for (let step = 1; step <= n; step++) {
-      const i = ((from + dir * step) % n + n) % n;
-      if (this.weapons[i].owned) return this.switchTo(i);
-    }
-    return false;
+    // Slot order, not table order: it is the order the HUD lists them in, so
+    // the highlight walks along the row instead of jumping about.
+    const row = this.owned;
+    if (row.length < 2) return false;
+    const from = this.weapons[this.pendingIndex >= 0 ? this.pendingIndex : this.index];
+    const n = row.length;
+    const next = row[((row.indexOf(from) + dir) % n + n) % n];
+    return this.switchTo(this.weapons.indexOf(next));
   }
 
   startReload() {

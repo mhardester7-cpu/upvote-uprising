@@ -78,6 +78,8 @@ export class Input {
     this.wantLock = false;
     /** Set by the game: a real touch arrived on a session that guessed desktop. */
     this.onTouchDetected = null;
+    /** Set by the touch controls: input state was just wiped. */
+    this.onClear = null;
 
     this._onLockChange = () => {
       // Nothing requests a lock in touch mode, so this should never fire there
@@ -258,5 +260,6 @@ export class Input {
     // Otherwise a stick held at the moment the window blurs -- or the game
     // pauses -- keeps the player walking into the pause menu.
     this.moveAxis = null;
+    this.onClear?.();
   }
 }

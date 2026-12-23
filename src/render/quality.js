@@ -124,6 +124,47 @@ function freeze(preset) {
   return Object.freeze(preset);
 }
 
+/**
+ * What changes on a phone or tablet.
+ *
+ * A phone packs its pixels three to a CSS pixel on a small panel, so the
+ * desktop ratios (1x at low) read as blur and staircases, while the panel is so
+ * small that 2x is still fewer pixels than a laptop at 1.25x. What a phone
+ * cannot afford is redrawing the scene: the occlusion prepass and a large
+ * shadow map. So the budget moves from passes to pixels.
+ *
+ * `maxPixels` bounds the drawing buffer, which is what keeps a tablet sane.
+ */
+export const MOBILE_OVERRIDES = Object.freeze({
+  low: freeze({
+    pixelRatioCap: 1.5, maxPixels: 1.0e6, anisotropy: 4,
+    grade: { enabled: true, vignette: 0.18, grain: 0 },
+  }),
+  medium: freeze({
+    pixelRatioCap: 2, maxPixels: 1.8e6, anisotropy: 8, practicalLights: 5, drawDistance: 560,
+    shadow: { mapSize: 1024, soft: false, extent: 26 },
+    ssao: { enabled: false, scale: 0.5, samples: 8 },
+  }),
+  high: freeze({
+    pixelRatioCap: 2.25, maxPixels: 2.6e6, msaa: 2, practicalLights: 6,
+    ssao: { enabled: true, scale: 0.5, samples: 8 },
+  }),
+  ultra: freeze({ pixelRatioCap: 2.5, maxPixels: 3.6e6 }),
+});
+
+/** The preset for a level, adjusted for the kind of device. */
+export function presetForDevice(level, mobile = false) {
+  const base = PRESETS[level] ?? PRESETS.high;
+  return mobile ? freeze({ ...base, ...MOBILE_OVERRIDES[level] ?? MOBILE_OVERRIDES.high }) : base;
+}
+
+/** Device pixel ratio to render at, given a preset and a CSS-pixel viewport. */
+export function pixelRatioFor(preset, dpr, width, height) {
+  const budget = preset.maxPixels && width > 0 && height > 0
+    ? Math.sqrt(preset.maxPixels / (width * height)) : Infinity;
+  return Math.max(0.6, Math.min(dpr, preset.pixelRatioCap, budget));
+}
+
 /** Dotted field paths every preset must define (used by tests and by apply). */
 export function presetFields(preset = PRESETS.high) {
   const out = [];
@@ -155,6 +196,7 @@ const APPLE_SILICON = /apple (m\d|gpu)/i;
  * @param {boolean} [info.touch]        a touch-first device
  * @param {boolean} [info.mobile]       a phone/tablet user agent
  * @param {number}  [info.dpr]          devicePixelRatio
+ * @param {boolean} [info.ios]          an iPhone or iPad
  * @param {string}  [info.gpu]          unmasked renderer string, if any
  * @param {number}  [info.cores]        navigator.hardwareConcurrency
  * @param {number}  [info.memory]       navigator.deviceMemory (GB)
@@ -175,7 +217,10 @@ export function pickAutoPreset(info = {}) {
   if (info.mobile || info.touch) {
     // Phones shade a lot of pixels on a small power budget; medium already
     // runs the post chain at a capped ratio. Weak or old handsets go low.
-    level = (memory <= 4 || cores <= 4) ? 'low' : 'medium';
+    // Safari reports no memory and hides the core count (often 4), so an
+    // iPhone is recognised by its GPU rather than mistaken for an old Android.
+    if (APPLE_SILICON.test(gpu) || info.ios) level = 'medium';
+    else level = (memory <= 4 || cores <= 4) ? 'low' : 'medium';
   } else if (DISCRETE_GPU.test(gpu)) {
     level = (cores >= 12 && memory >= 16) ? 'ultra' : 'high';
   } else if (APPLE_SILICON.test(gpu)) {
@@ -230,6 +275,8 @@ export function deviceInfo(renderer = null) {
   info.dpr = window.devicePixelRatio || 1;
   info.touch = (nav.maxTouchPoints ?? 0) > 0 && !!window.matchMedia?.('(pointer: coarse)')?.matches;
   info.mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent ?? '');
+  info.ios = /iPhone|iPad|iPod/i.test(nav.userAgent ?? '')
+    || (/Macintosh/.test(nav.userAgent ?? '') && (nav.maxTouchPoints ?? 0) > 1);
   info.cores = nav.hardwareConcurrency || 4;
   info.memory = nav.deviceMemory || 8;
   info.screenPixels = (window.screen?.width ?? 0) * (window.screen?.height ?? 0);
@@ -286,4 +333,86 @@ export class AutoGovernor {
     }
     return false;
   }
+}
+
+/**
+ * Adaptive resolution for phones.
+ *
+ * Dropping a whole quality level recompiles shaders, which is itself a freeze.
+ * Rendering slightly fewer pixels is far cheaper, so it is tried first: the
+ * scale steps down when the median frame is slow, and is probed back up once
+ * things have been smooth for a while.
+ *
+ * If a step down does not actually help, pixels were not the problem. iOS Low
+ * Power Mode is the common case: it pins the page to 30 fps whatever is drawn.
+ * The step is undone and the scaler stops, rather than blurring for nothing.
+ */
+export class ResolutionScaler {
+  constructor({ steps = [1, 0.85, 0.72, 0.6], warmup = 60, window = 60, slowMs = 20, calm = 10 } = {}) {
+    this.steps = steps;
+    this.warmup = warmup;
+    this.slowMs = slowMs;
+    this.calm = calm;
+    this.samples = new Float32Array(window);
+    this.sorted = new Float32Array(window);
+    this.index = 0;
+    this.seen = 0;
+    this.count = 0;
+    this.smooth = 0;
+    this.probes = 0;
+    this.before = 0;        // median before the step under trial, or 0
+    /** True once resolution has done all it can; the preset may step down. */
+    this.spent = false;
+    /** True when the display itself is holding the page at 30 fps. */
+    this.capped = false;
+    this.probing = false;
+  }
+
+  get scale() { return this.steps[this.index]; }
+
+  /** @returns {boolean} true when `scale` changed */
+  sample(ms) {
+    if (this.capped || !(ms > 0) || ms > 250) return false;
+    if (++this.seen <= this.warmup) return false;
+    this.samples[this.count++] = ms;
+    if (this.count < this.samples.length) return false;
+    this.count = 0;
+    this.sorted.set(this.samples);
+    this.sorted.sort();
+    return this._decide(this.sorted[this.sorted.length >> 1]);
+  }
+
+  _decide(median) {
+    const slow = median > this.slowMs;
+    if (this.before && slow && median > this.before * 0.93) {
+      this.before = 0;
+      this.index--;
+      this.spent = true;
+      this.capped = Math.abs(median - 1000 / 30) < 1.5;
+      return this._changed();
+    }
+    this.before = 0;
+    if (slow) {
+      this.smooth = 0;
+      if (this.probing) this.probes = Infinity;   // that was the ceiling
+      this.probing = false;
+      if (this.spent) return false;
+      if (this.index >= this.steps.length - 1) { this.spent = true; return false; }
+      this.before = median;
+      this.index++;
+      return this._changed();
+    }
+    this.probing = false;
+    if (this.index > 0 && !this.spent && this.probes < 2 && ++this.smooth >= this.calm) {
+      this.smooth = 0;
+      this.probes++;
+      this.probing = true;
+      this.index--;
+      return this._changed();
+    }
+    return false;
+  }
+
+  /** Resizing the targets is itself a slow frame or two; do not judge those. */
+  _changed() { this.seen = this.warmup - 12; return true; }
 }
